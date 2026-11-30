@@ -1,0 +1,17 @@
+# 빌드 결과물 (실행 파일은 저장소에 넣지 않음)
+*.exe
+*.pdb
+
+# 개인 메모
+Defender 오탐 신고.md
+
+# 비밀값 (안전망)
+.env
+.env.*
+*.key
+*.pem
+
+# 운영체제 부산물
+Thumbs.db
+desktop.ini
+.DS_Store

@@ -16,16 +16,16 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("한영 자동 전환")]
 [assembly: AssemblyProduct("한영 자동 전환")]
 [assembly: AssemblyDescription("한/영 모드를 잘못 두고 친 단어를 자동으로 고쳐 주는 입력 보조 프로그램")]
-[assembly: AssemblyVersion("2.4.0.0")]
-[assembly: AssemblyFileVersion("2.4.0.0")]
-[assembly: AssemblyInformationalVersion("2.4.0")]
+[assembly: AssemblyVersion("3.2.2.0")]
+[assembly: AssemblyFileVersion("3.2.2.0")]
+[assembly: AssemblyInformationalVersion("3.2.2")]
 
 namespace HanEngAuto
 {
     static class AppInfo
     {
         public const string Name = "한영 자동 전환";
-        public const string Version = "2.4.0";
+        public const string Version = "3.2.2";
         public const string Title = Name + " v" + Version;
     }
 
@@ -95,9 +95,8 @@ namespace HanEngAuto
         public int Level = 1;               // 판단 민감도 0: 신중, 1: 보통, 2: 적극
         public bool Recheck = true;         // 앞 단어 다시 검사
         public bool Preview = true;         // 입력 중 미리보기
-        public bool ModeBadge = false;      // 커서 옆 한/영 표시
         public int ImeGuard = 1;            // 한국어 입력기 지키기 0: 끄기, 1: 알려 주기, 2: 자동으로 되돌리기
-        public int CaretMark = 0;           // 글자 입력 위치(캐럿) 아래 한/영 표시 0: 끄기, 1: 기본(가/A), 2: 간소화(색 점)
+        public int CaretMark = 0;           // 글자 입력 위치(캐럿) 아래 한/영 표시 0: 끄기, 1: 기본(가/A), 2: 간소화(색 점), 3: 맥 스타일(한/A 둥근 상자)
         public bool LearnUndo = false;      // 되돌린 단어 자동 예외 추가
         public int LearnCount = 3;          // 몇 번 되돌리면 영구 저장할지
         public bool HideIdle = false;       // 마우스를 멈추면 커서 숨기기
@@ -143,9 +142,8 @@ namespace HanEngAuto
                         case "level": Level = Math.Max(0, Math.Min(2, n)); break;
                         case "recheck": Recheck = b; break;
                         case "preview": Preview = b; break;
-                        case "modebadge": ModeBadge = b; break;
                         case "imeguard": ImeGuard = Math.Max(0, Math.Min(2, n)); break;
-                        case "caretmark": CaretMark = Math.Max(0, Math.Min(2, n)); break;
+                        case "caretmark": CaretMark = Math.Max(0, Math.Min(3, n)); break;
                         case "learn": LearnUndo = b; break;
                         case "learncount": LearnCount = Math.Max(1, Math.Min(10, n)); break;
                         case "hideidle": HideIdle = b; break;
@@ -185,7 +183,6 @@ namespace HanEngAuto
                 sb.Append("level=").Append(Level).Append("\r\n");
                 sb.Append("recheck=").Append(B(Recheck)).Append("\r\n");
                 sb.Append("preview=").Append(B(Preview)).Append("\r\n");
-                sb.Append("modebadge=").Append(B(ModeBadge)).Append("\r\n");
                 sb.Append("imeguard=").Append(ImeGuard).Append("\r\n");
                 sb.Append("caretmark=").Append(CaretMark).Append("\r\n");
                 sb.Append("learn=").Append(B(LearnUndo)).Append("\r\n");
@@ -207,6 +204,7 @@ namespace HanEngAuto
     sealed class IgnoreStore
     {
         readonly HashSet<string> set;
+        readonly Dictionary<string, string> written = new Dictionary<string, string>();   // 키 → 사용자가 적은 모습 (목록에 '딮기 ⥇ elvrl' 처럼 보이려고)
         DateTime stamp = DateTime.MinValue;
 
         public IgnoreStore(HashSet<string> set) { this.set = set; }
@@ -221,11 +219,11 @@ namespace HanEngAuto
                 stamp = t;
                 lock (set)
                 {
-                    set.Clear();
+                    set.Clear(); written.Clear();
                     foreach (string line in File.ReadAllLines(Paths.Ignore, Encoding.UTF8))
                     {
                         string w = line.Trim();
-                        if (w.Length > 0 && !w.StartsWith("#")) set.Add(Normalize(w));
+                        if (w.Length > 0 && !w.StartsWith("#")) { string k = Normalize(w); set.Add(k); written[k] = w; }
                     }
                 }
                 return true;
@@ -249,17 +247,20 @@ namespace HanEngAuto
             }
         }
 
+        /// <summary>그 키로 사용자가 적었던 모습 (예전 파일처럼 키로만 적혀 있으면 키 그대로)</summary>
+        public string Written(string k) { lock (set) { string w; return written.TryGetValue(k, out w) ? w : k; } }
+
         public void Add(string w)
         {
-            w = Normalize(w);
-            if (w.Length == 0) return;
-            lock (set) set.Add(w);
+            string k = Normalize(w);
+            if (k.Length == 0) return;
+            lock (set) { set.Add(k); written[k] = w.Trim(); }
             Save();
         }
 
         public void Remove(string w)
         {
-            lock (set) set.Remove(w);
+            lock (set) { set.Remove(w); written.Remove(w); }
             Save();
         }
 
@@ -269,7 +270,7 @@ namespace HanEngAuto
             {
                 var sb = new StringBuilder();
                 sb.Append("# 자동 변환하지 않을 단어 (한 줄에 하나). 한글로 적어도 됩니다. 예: rock, 안녕\r\n");
-                foreach (string w in List()) sb.Append(w).Append("\r\n");
+                foreach (string w in List()) sb.Append(Written(w)).Append("\r\n");   // 적은 모습 그대로 (읽을 때 키로 바꾸므로 동작은 같음)
                 File.WriteAllText(Paths.Ignore, sb.ToString(), Encoding.UTF8);
                 stamp = File.GetLastWriteTimeUtc(Paths.Ignore);
             }
@@ -468,7 +469,7 @@ namespace HanEngAuto
         }
 
         /// <summary>상태 아이콘 (트레이, 설정 창 상단에 사용)</summary>
-        public static void StateIcon(Graphics g, RectangleF r, AppState state, bool onDark)
+        public static void StateIcon(Graphics g, RectangleF r, AppState state, bool onDark, string hangulGlyph = "가")
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
@@ -496,7 +497,7 @@ namespace HanEngAuto
                 switch (state)
                 {
                     case AppState.Hangul:
-                        FillGlyph(g, "가", "Malgun Gothic", FontStyle.Bold, r, 0.60f, fg); break;
+                        FillGlyph(g, hangulGlyph, "Malgun Gothic", FontStyle.Bold, r, 0.60f, fg); break;
                     case AppState.English:
                         FillGlyph(g, "A", "Segoe UI", FontStyle.Bold, r, 0.58f, fg); break;
                     case AppState.Paused:
@@ -552,7 +553,6 @@ namespace HanEngAuto
         readonly MessageWindow msgWindow;
         readonly Control invoker = new Control();
         Toast toast, previewTip;
-        ModeBadge badge;
         CaretMark caretMark;
         volatile bool caretMoved;   // 지난 확인 이후 키를 치거나 클릭함 (캐럿을 접근성 정보로 다시 찾을 때)
         MainForm form;
@@ -568,6 +568,7 @@ namespace HanEngAuto
         readonly Queue<MethodInvoker> later = new Queue<MethodInvoker>();
         readonly System.Windows.Forms.Timer laterTimer = new System.Windows.Forms.Timer { Interval = 15 };
         readonly System.Windows.Forms.Timer keepTimer = new System.Windows.Forms.Timer { Interval = 80 };
+        readonly System.Windows.Forms.Timer caretTimer = new System.Windows.Forms.Timer { Interval = 30 };
         string pendingPreview;
         bool previewQueued;
 
@@ -607,7 +608,6 @@ namespace HanEngAuto
                 previewQueued = true;
                 Later(delegate { previewQueued = false; ShowPreview(pendingPreview); });
             };
-            Engine.ModeShown += delegate (int mode, bool needCaret) { Later(delegate { ShowBadge(mode, needCaret); }); };
             Engine.ImeWarning += delegate
             {
                 Later(delegate
@@ -662,9 +662,30 @@ namespace HanEngAuto
             timer.Tick += delegate { OnTick(); };
             timer.Start();
             OnTick();
+            caretTimer.Tick += delegate { CaretTick(); };
+            caretTimer.Start();
 
             if (showWindow) ShowWindow();
 
+        }
+
+        /// <summary>입력 위치 표시는 빨리 따라가야 해서 0.03초마다 (기본 캐럿 읽기는 가벼움, 접근성 조회는 키를 칠 때만)</summary>
+        void CaretTick()
+        {
+            try
+            {
+                if (running && S.CaretMark > 0)
+                {
+                    if (caretMark == null || caretMark.IsDisposed) caretMark = CaretMark.Create();
+                    bool moved = caretMoved; caretMoved = false;
+                    var avoid = new List<Rectangle>(2);
+                    if (toast != null && !toast.IsDisposed && toast.IsShowing) avoid.Add(toast.Placed);
+                    if (previewTip != null && !previewTip.IsDisposed && previewTip.IsShowing) avoid.Add(previewTip.Placed);
+                    caretMark.Update(S.CaretMark, Engine.CachedMode, invoker, moved, avoid);
+                }
+                else if (caretMark != null && !caretMark.IsDisposed) caretMark.HideNow();
+            }
+            catch (Exception ex) { Paths.Write("caretmark: " + ex); }
         }
 
         void Later(MethodInvoker a)
@@ -714,17 +735,8 @@ namespace HanEngAuto
                 Engine.SetActive(running);
                 if (running) Engine.Tick();
                 else { HidePopups(); }
-                if (running && S.CaretMark > 0)
-                {
-                    if (caretMark == null || caretMark.IsDisposed) caretMark = CaretMark.Create();
-                    bool moved = caretMoved; caretMoved = false;
-                    caretMark.Update(S.CaretMark, Engine.CachedMode, invoker, moved);
-                }
-                else if (caretMark != null && !caretMark.IsDisposed) caretMark.HideNow();
                 cursor.Tick(S, running);
-                WatchCursorShape(running && S.ModeBadge);
                 PasswordWatch.Watch(running);
-                UpdateBadgeHover();
                 UpdateIcon();
                 if (++tick % 20 == 0)
                 {
@@ -739,7 +751,6 @@ namespace HanEngAuto
         void HidePopups()
         {
             if (previewTip != null && !previewTip.IsDisposed) previewTip.HideNow();
-            if (badge != null && !badge.IsDisposed) badge.EndKeep();
         }
 
         // ── 입력 위치 (팝업을 바꿀 단어 바로 아래에 띄우기 위함) ──
@@ -758,53 +769,6 @@ namespace HanEngAuto
                 anchor = r; anchorFocus = focus; anchorTime = DateTime.Now;
                 use(r);
             });
-        }
-
-        // ── 마우스 커서 모양이 바뀌는 순간 알림 받기 ──
-        // Windows 는 커서 모양이 바뀔 때 접근성 알림(EVENT_OBJECT_NAMECHANGE, OBJID_CURSOR)을 보냄.
-        // 0.15초 주기 확인만 쓰면 I 커서가 된 뒤 표시가 늦게 뜨거나, 화살표 기준 먼 자리에 있다가 늦게 달라붙었음.
-        // 다른 프로그램에 아무것도 넣지 않는 방식(OUTOFCONTEXT)이고, 자동 일시 정지 중에는 다른 후킹처럼 해제됨.
-        delegate void WinEventProc(IntPtr hook, uint ev, IntPtr hwnd, int idObject, int idChild, uint thread, uint time);
-        [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint evMin, uint evMax, IntPtr mod, WinEventProc proc, uint pid, uint tid, uint flags);
-        [DllImport("user32.dll")] static extern bool UnhookWinEvent(IntPtr hook);
-        WinEventProc cursorProc;
-        IntPtr cursorHook;
-
-        void WatchCursorShape(bool on)
-        {
-            if (on == (cursorHook != IntPtr.Zero)) return;
-            if (on)
-            {
-                if (cursorProc == null) cursorProc = OnCursorShape;
-                cursorHook = SetWinEventHook(0x800C, 0x800C, IntPtr.Zero, cursorProc, 0, 0, 0 /*OUTOFCONTEXT*/);
-            }
-            else
-            {
-                UnhookWinEvent(cursorHook);
-                cursorHook = IntPtr.Zero;
-            }
-        }
-
-        void OnCursorShape(IntPtr hook, uint ev, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
-        {
-            if (idObject != -9 /*OBJID_CURSOR*/ || !running) return;
-            try
-            {
-                UpdateBadgeHover();                                            // I 커서가 되면 바로 띄우고, 벗어나면 바로 숨김
-            }
-            catch (Exception ex) { Paths.Write("cursor: " + ex); }
-        }
-
-        /// <summary>마우스 커서가 글자 입력 모양(I)이면 한/영 표시를 마우스 옆에 계속 보여줌</summary>
-        void UpdateBadgeHover()
-        {
-            bool want = running && S.ModeBadge && Engine.CachedMode >= 0 && !cursor.IsHidden && Caret.MouseIsIBeam();
-            if (want)
-            {
-                if (badge == null || badge.IsDisposed) badge = ModeBadge.Start();
-                badge.Popup(Engine.CachedMode == 1 ? AppState.Hangul : AppState.English, true);
-            }
-            else if (badge != null && !badge.IsDisposed) badge.EndKeep();
         }
 
         void OnConverted(ConvRecord r)
@@ -875,15 +839,6 @@ namespace HanEngAuto
                     delegate { if (running) Engine.SkipWord(); },      // X: 이 단어는 안 바꿈
                     delegate { if (running) Engine.ConvertNow(); });   // 본문: 지금 바로 바꿈
             });
-        }
-
-        void ShowBadge(int mode, bool needCaret)
-        {
-            if (!S.ModeBadge || !running) return;
-            Rectangle caret;
-            if (needCaret && !Caret.TryGet(out caret) && !Caret.MouseIsIBeam()) return;   // 입력칸이 아닌 곳을 클릭한 경우는 표시 안 함
-            if (badge == null || badge.IsDisposed) badge = ModeBadge.Start();
-            badge.Popup(mode == 1 ? AppState.Hangul : AppState.English, false);
         }
 
         // ── 선택한 글 통째로 변환 (클립보드 이용, 끝나면 원래 클립보드로 되돌림) ──
@@ -1231,6 +1186,7 @@ namespace HanEngAuto
         protected override void ExitThreadCore()
         {
             timer.Stop();
+            caretTimer.Stop();
             laterTimer.Stop();
             Engine.SetActive(false);
             CursorHider.Restore();
@@ -1239,7 +1195,6 @@ namespace HanEngAuto
             msgWindow.DestroyHandle();
             if (toast != null && !toast.IsDisposed) toast.Dispose();
             if (previewTip != null && !previewTip.IsDisposed) previewTip.Dispose();
-            if (badge != null && !badge.IsDisposed) badge.Shutdown();
             if (caretMark != null && !caretMark.IsDisposed) caretMark.Dispose();
             if (help != null && !help.IsDisposed) help.Close();
             if (form != null && !form.IsDisposed) form.Close();
@@ -1267,7 +1222,8 @@ namespace HanEngAuto
     /// <summary>지금 입력 중인 프로그램의 글자 커서(캐럿) 위치</summary>
     static class Caret
     {
-        public static bool TryGet(out Rectangle screen)
+        /// <param name="visibleOnly">화면에 보이는 캐럿만 (Qt 등은 입력기 위치용으로 안 보이는 캐럿을 만들어 둠)</param>
+        public static bool TryGet(out Rectangle screen, bool visibleOnly = false)
         {
             screen = Rectangle.Empty;
             IntPtr fg = Native.GetForegroundWindow();
@@ -1277,6 +1233,7 @@ namespace HanEngAuto
             var gti = new Native.GUITHREADINFO();
             gti.cbSize = Marshal.SizeOf(gti);
             if (!Native.GetGUIThreadInfo(tid, ref gti) || gti.hwndCaret == IntPtr.Zero) return false;
+            if (visibleOnly && (gti.flags & 1 /*GUI_CARETBLINKING: 보이는 캐럿*/) == 0) return false;   // 측정: 보이는 캐럿은 깜빡임과 상관없이 늘 1, 숨긴 캐럿은 0
             var tl = new Native.POINT { X = gti.rcCaret.Left, Y = gti.rcCaret.Top };
             var br = new Native.POINT { X = gti.rcCaret.Right, Y = gti.rcCaret.Bottom };
             Native.ClientToScreen(gti.hwndCaret, ref tl);
@@ -1312,18 +1269,6 @@ namespace HanEngAuto
             p.X = Math.Max(wa.Left, Math.Min(p.X, wa.Right - sz.Width));
             p.Y = Math.Max(wa.Top, Math.Min(p.Y, wa.Bottom - sz.Height));
             return p;
-        }
-
-        [DllImport("user32.dll")] static extern IntPtr LoadCursor(IntPtr inst, int id);
-        [DllImport("user32.dll")] static extern bool GetCursorInfo(ref CURSORINFO ci);
-        [StructLayout(LayoutKind.Sequential)] struct CURSORINFO { public int cbSize, flags; public IntPtr hCursor; public Native.POINT pt; } static readonly int CiSize = Marshal.SizeOf(typeof(CURSORINFO));
-        static readonly IntPtr IBeam = LoadCursor(IntPtr.Zero, 32513);
-
-        /// <summary>마우스 커서가 글자 입력 모양(I)인지</summary>
-        public static bool MouseIsIBeam()
-        {
-            var ci = new CURSORINFO { cbSize = CiSize };
-            return GetCursorInfo(ref ci) && (ci.flags & 1) != 0 && ci.hCursor == IBeam;
         }
     }
 
@@ -1602,225 +1547,8 @@ namespace HanEngAuto
     }
 
     /// <summary>
-    /// 마우스 커서를 따라다니는 "가" / "A" 표시.
-    /// 픽셀마다 투명도를 주는 창(레이어드 창)이라 둥근 테두리가 매끄럽게 보임.
-    /// 따라가기: 화면이 한 장 그려질 때마다(DwmFlush) 딱 한 번 마우스 위치를 읽어 옮김 → 모니터 주사율(60~240Hz) 그대로 부드럽게.
-    ///   (예전: 마우스 이벤트마다 옮기되 7ms 에 한 번으로 제한 → 165Hz 모니터(6.1ms)에서 프레임 5장 중 1장을 건너뛰어 끊겨 보였음)
-    /// 이 창은 자기 전용 스레드에서 돎 → 프로그램의 화면 스레드가 다른 일(입력 위치 찾기 등)로 바빠도 안 멈춤.
-    /// 바깥에서 부르는 Popup / EndKeep / Shutdown 은 어느 스레드에서 불러도 됨.
-    /// </summary>
-    sealed class ModeBadge : PopupForm
-    {
-        readonly System.Windows.Forms.Timer hideTimer = new System.Windows.Forms.Timer { Interval = 1000 };
-        AppState state = (AppState)(-1);
-        float drawnScale;
-        volatile bool persistent;   // 글자 입력 커서(I) 위에 있는 동안 계속 보임
-        volatile bool alive = true;
-
-        /// <summary>따라갈 위치 (실제 픽셀 좌표). 시험할 때 가짜 위치로 바꿀 수 있음</summary>
-        public static Func<Point> PointerSource = delegate { return Cursor.Position; };
-
-        [DllImport("dwmapi.dll")] static extern int DwmFlush();
-        [DllImport("user32.dll")] static extern uint MsgWaitForMultipleObjectsEx(uint n, IntPtr handles, uint ms, uint wake, uint flags);
-        [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr ctx);
-
-        /// <summary>전용 스레드를 띄워 그 안에서 창을 만들고 돌려줌</summary>
-        public static ModeBadge Start()
-        {
-            ModeBadge made = null;
-            var ready = new ManualResetEvent(false);
-            var t = new Thread(delegate ()
-            {
-                try { SetThreadDpiAwarenessContext((IntPtr)(-4)); } catch { }   // 이 스레드는 늘 실제 픽셀 좌표로 (창도 모니터별 배율로 만들어짐)
-                made = new ModeBadge();
-                IntPtr h = made.Handle;   // 이 스레드가 창 주인이 되도록 여기서 만듦
-                ready.Set();
-                made.Loop();
-            }) { IsBackground = true, Name = "ModeBadge" };
-            t.SetApartmentState(ApartmentState.STA);
-            t.Start();
-            ready.WaitOne();
-            ready.Close();
-            return made;
-        }
-
-        ModeBadge()
-        {
-            FormBorderStyle = FormBorderStyle.None;
-            ShowInTaskbar = false;
-            StartPosition = FormStartPosition.Manual;
-            hideTimer.Tick += delegate { hideTimer.Stop(); if (!persistent) HideNow(); };
-        }
-
-        protected override CreateParams CreateParams
-        {
-            get
-            {
-                CreateParams cp = base.CreateParams;
-                cp.ExStyle |= 0x80000 /*WS_EX_LAYERED*/;
-                return cp;
-            }
-        }
-
-        /// <summary>
-        /// 이 스레드의 할 일: 보이는 동안은 화면 한 장마다 위치를 맞추고, 숨어 있으면 메시지(Popup 요청 등)가 올 때까지 잠.
-        /// </summary>
-        void Loop()
-        {
-            while (alive)
-            {
-                if (IsShowing)
-                {
-                    long t0 = Stopwatch.GetTimestamp();
-                    // 화면 합성이 꺼진 환경(원격 등)이거나, 그릴 게 없어서 바로 돌아오면 잠깐 쉼 (안 그러면 CPU 를 계속 씀)
-                    if (DwmFlush() != 0 || Stopwatch.GetTimestamp() - t0 < Stopwatch.Frequency / 1000) Thread.Sleep(4);
-                    Application.DoEvents();
-                    if (alive && IsShowing) FrameMove();
-                }
-                else
-                {
-                    MsgWaitForMultipleObjectsEx(0, IntPtr.Zero, 0xFFFFFFFF, 0x4FF /*QS_ALLINPUT*/, 0x4 /*MWMO_INPUTAVAILABLE*/);
-                    Application.DoEvents();
-                }
-            }
-            hideTimer.Dispose();
-            if (!IsDisposed) Dispose();
-        }
-
-        /// <summary>창과 전용 스레드를 끝냄</summary>
-        public void Shutdown()
-        {
-            if (!IsHandleCreated || IsDisposed) return;
-            try { BeginInvoke((MethodInvoker)delegate { alive = false; HideNow(); }); } catch (InvalidOperationException) { }
-        }
-
-        // 위치 계산에 쓰는 기억값 (커서 모양이나 모니터가 바뀔 때만 다시 계산)
-        IntPtr placedCursor;
-        Rectangle placedMonitor, placedWork;
-        Rectangle cursorBox;      // 지금 커서에서 실제로 보이는 영역 (마우스 위치 기준)
-        Point pos;                // 지금 창 위치
-
-        [DllImport("user32.dll")] static extern bool GetCursorInfo(ref CURSORINFO ci);
-        [StructLayout(LayoutKind.Sequential)] struct CURSORINFO { public int cbSize, flags; public IntPtr hCursor; public Native.POINT pt; } static readonly int CiSize = Marshal.SizeOf(typeof(CURSORINFO));
-
-        /// <param name="keep">true 면 EndKeep() 할 때까지 계속, false 면 1초 뒤 사라짐</param>
-        public void Popup(AppState st, bool keep)
-        {
-            if (InvokeRequired) { try { BeginInvoke((MethodInvoker)delegate { Popup(st, keep); }); } catch (InvalidOperationException) { } return; }
-            if (keep) persistent = true;
-            else { hideTimer.Stop(); hideTimer.Start(); }
-            Point m = PointerSource();
-            if (st != state || Math.Abs(Dpi.ScaleAt(m) - drawnScale) > 0.01f) Redraw(st, m);
-            else ApplyMove(Place(m.X, m.Y));
-            // 숨겨져 있던 창은 "마지막으로 숨긴 자리"에서 나타났다가 다음 프레임에 달라붙었음 → 계산한 자리에 바로 띄움
-            if (!IsShowing) ShowNoActivate(pos);
-        }
-
-        /// <summary>모양(가/A)이나 크기(모니터 배율)가 바뀜 → 다시 그림</summary>
-        void Redraw(AppState st, Point m)
-        {
-            state = st;
-            drawnScale = Dpi.ScaleAt(m);
-            int s = (int)Math.Round(24 * drawnScale);
-            Size = new Size(s, s);
-            placedCursor = IntPtr.Zero;   // 크기가 바뀌었으니 위치도 다시 계산
-            Render(Place(m.X, m.Y));
-        }
-
-        /// <summary>글자 입력 커서에서 벗어남 → 잠깐 보이는 중이 아니면 숨김</summary>
-        public void EndKeep()
-        {
-            if (InvokeRequired) { try { BeginInvoke((MethodInvoker)EndKeep); } catch (InvalidOperationException) { } return; }
-            if (!persistent) return;
-            persistent = false;
-            if (!hideTimer.Enabled) HideNow();
-        }
-
-        /// <summary>화면 한 장마다: 마우스 위치와 커서 모양(화살표 ↔ I)을 읽어 자리를 맞춤. 안 움직였으면 아무것도 안 함</summary>
-        void FrameMove()
-        {
-            Point m = PointerSource();
-            if (!placedMonitor.Contains(m) && Math.Abs(Dpi.ScaleAt(m) - drawnScale) > 0.01f) { Redraw(state, m); return; }   // 배율이 다른 모니터로 넘어감
-            ApplyMove(Place(m.X, m.Y));
-        }
-
-        /// <summary>
-        /// 위치: 지금 마우스 커서 그림(화살표, I, 손 등)에서 실제로 보이는 부분의 오른쪽 아래 모서리 바로 바깥.
-        /// 커서마다 크기와 기준점이 다르고, 포인터 크기 설정에 따라서도 달라서 직접 잰 값을 씀.
-        /// </summary>
-        Point Place(int x, int y)
-        {
-            var ci = new CURSORINFO { cbSize = CiSize };
-            IntPtr cur = GetCursorInfo(ref ci) ? ci.hCursor : IntPtr.Zero;
-            if (cur != placedCursor || !placedMonitor.Contains(x, y))
-            {
-                placedCursor = cur;
-                cursorBox = CursorShape.VisibleBox(drawnScale);
-                Screen scr = Screen.FromPoint(new Point(x, y));
-                placedMonitor = scr.Bounds;
-                placedWork = scr.WorkingArea;
-            }
-            int gap = (int)(2 * drawnScale);
-            var p = new Point(x + cursorBox.Right - (int)(4 * drawnScale), y + cursorBox.Bottom + gap);
-            if (p.X + Width > placedWork.Right) p.X = x + cursorBox.Left - Width;          // 화면 오른쪽 끝이면 커서 왼쪽 아래
-            if (p.Y + Height > placedWork.Bottom) p.Y = y + cursorBox.Top - Height - gap;  // 화면 아래 끝이면 커서 위쪽
-            p.X = Math.Max(placedWork.Left, p.X);
-            p.Y = Math.Max(placedWork.Top, p.Y);
-            return p;
-        }
-
-        [DllImport("user32.dll", EntryPoint = "UpdateLayeredWindow")]
-        static extern bool MoveLayered(IntPtr hwnd, IntPtr hdcDst, ref Native.POINT pptDst, IntPtr psize, IntPtr hdcSrc, IntPtr pptSrc, int crKey, IntPtr pblend, int flags);
-
-        void ApplyMove(Point p)
-        {
-            if (p == pos) return;
-            pos = p;
-            // 레이어드 창은 위치만 바꾸는 UpdateLayeredWindow 가 SetWindowPos 보다 약 2.5배 가벼움
-            var pt = new Native.POINT { X = p.X, Y = p.Y };
-            if (!MoveLayered(Handle, IntPtr.Zero, ref pt, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 0, IntPtr.Zero, 0))
-                Native.SetWindowPos(Handle, IntPtr.Zero, p.X, p.Y, 0, 0, 0x1 /*NOSIZE*/ | 0x4 /*NOZORDER*/ | 0x10 /*NOACTIVATE*/ | 0x200 /*NOOWNERZORDER*/);
-        }
-
-        /// <summary>그림을 투명도(알파) 그대로 창에 올림</summary>
-        void Render(Point at)
-        {
-            IntPtr h = Handle;
-            int s = Width;
-            using (var bmp = new Bitmap(s, s, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
-            {
-                using (Graphics g = Graphics.FromImage(bmp))
-                {
-                    g.Clear(Color.Transparent);
-                    Art.StateIcon(g, new RectangleF(0.5f, 0.5f, s - 1f, s - 1f), state, false);
-                }
-                IntPtr screen = Native.GetDC(IntPtr.Zero);
-                IntPtr mem = Native.CreateCompatibleDC(screen);
-                IntPtr hbmp = bmp.GetHbitmap(Color.FromArgb(0));
-                IntPtr old = Native.SelectObject(mem, hbmp);
-                try
-                {
-                    var size = new Native.SIZE { cx = s, cy = s };
-                    var src = new Native.POINT();
-                    var dst = new Native.POINT { X = at.X, Y = at.Y };
-                    var blend = new Native.BLENDFUNCTION { BlendOp = 0, SourceConstantAlpha = 255, AlphaFormat = 1 /*AC_SRC_ALPHA*/ };
-                    Native.UpdateLayeredWindow(h, screen, ref dst, ref size, mem, ref src, 0, ref blend, 2 /*ULW_ALPHA*/);
-                    pos = at;
-                }
-                finally
-                {
-                    Native.SelectObject(mem, old);
-                    Native.DeleteObject(hbmp);
-                    Native.DeleteDC(mem);
-                    Native.ReleaseDC(IntPtr.Zero, screen);
-                }
-            }
-        }
-    }
-
-    /// <summary>
-    /// 글자 입력 위치(캐럿) 오른쪽 아래에 붙는 작은 한/영 표시. 기본: 가/A 아이콘, 간소화: 색 점 (한글 파랑, 영문 주황).
-    /// 클릭이 통과하고 포커스를 안 가져감. 0.15초마다 캐럿을 따라감.
+    /// 글자 입력 위치(캐럿) 바로 아래에 붙는 작은 한/영 표시. 기본: 가/A 아이콘, 간소화: 색 점 (한글 파랑, 영문 회색), 맥 스타일: 한/A 둥근 상자.
+    /// 클릭이 통과하고 포커스를 안 가져감. 0.03초마다 캐럿을 따라감.
     /// 캐럿 위치는 기본 캐럿 → 접근성 정보(MSAA/UIA) 순으로 찾고, 못 찾는 앱에서는 숨김.
     /// </summary>
     sealed class CaretMark : PopupForm
@@ -1828,15 +1556,43 @@ namespace HanEngAuto
         int style = -1, mode = -1;
         float scale;
         bool finding;            // 접근성 정보로 캐럿을 찾는 중 (겹쳐서 묻지 않음)
+        bool want;               // 키를 치거나 칸이 바뀌어서 다시 찾아야 함 (찾는 중에 친 키도 잊지 않게)
+        bool fromSys;            // caret 이 기본 캐럿에서 온 값
+        DateTime asked;          // 마지막으로 접근성 정보에 물어본 때
+        DateTime burstUntil;     // 클릭·입력 직후 자주 다시 확인하는 기간의 끝
+        IntPtr fieldFocus;       // field 를 물어본 창
+        Rectangle? field;        // 그 창에서 포커스된 입력칸 영역 (Qt 캐럿 높이 계산용)
+        bool oddCaret;           // 캐럿 폭이 홀수 픽셀 (표시 폭의 짝·홀을 맞춰야 정확히 가운데)
+        int pad;                 // 1 이면 반 픽셀 왼쪽으로 그림 (접근성 정보 캐럿: 크롬 계열은 소수점 위치를 반올림해 알려 줘서 측정상 0 또는 1px 오른쪽)
         Rectangle? caret;        // 마지막으로 찾은 캐럿 (실제 픽셀)
         IntPtr caretFocus;
         DateTime logged;   // 자동 시험(HANENG_TEST=1)일 때만 상태를 기록
+        // 맥처럼 끌려가듯 따라가기: 새 자리로 바로 뛰지 않고, 남은 거리를 시간에 따라 지수적으로 줄임
+        readonly System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer { Interval = 10 };   // Windows 타이머 한계로 실제로는 약 15.6ms(64Hz)
+        readonly Stopwatch clock = Stopwatch.StartNew();
+        PointF cur;              // 지금 그려진 자리 (소수점까지)
+        Point target;            // 가야 할 자리
+        double lastT;
+        const double Tau = 0.045;   // 남은 거리가 0.045초마다 37% 로 줄어듦 → 0.15초면 거의 도착
 
         CaretMark()
         {
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
+            anim.Tick += delegate { Glide(); };
+        }
+
+        /// <summary>dt 초 동안 from 에서 to 쪽으로 이동한 위치 (프레임 간격이 들쭉날쭉해도 같은 속도)</summary>
+        void Glide()
+        {
+            if (IsDisposed || !IsShowing) { anim.Stop(); return; }
+            double t = clock.Elapsed.TotalSeconds, dt = Math.Min(0.05, t - lastT);   // 잠깐 멈췄다 와도 한 번에 순간이동하지 않게
+            lastT = t;
+            cur = new PointF(CaretMath.Ease(cur.X, target.X, dt, Tau), CaretMath.Ease(cur.Y, target.Y, dt, Tau));
+            if (Math.Abs(cur.X - target.X) < 0.5f && Math.Abs(cur.Y - target.Y) < 0.5f) { cur = target; anim.Stop(); }
+            Point np = Point.Round(cur);
+            if (np != Location) using (Dpi.PerMonitor()) Location = np;   // 실제 픽셀 좌표로 옮김 (보조 모니터 배율이 달라도)
         }
 
         public static CaretMark Create()
@@ -1851,21 +1607,53 @@ namespace HanEngAuto
 
         /// <param name="st">0 이면 숨김, 1 기본, 2 간소화</param>
         /// <param name="typed">지난 확인 이후 키를 치거나 클릭함</param>
-        public void Update(int st, int md, Control invoker, bool typed)
+        /// <param name="avoid">겹치면 안 되는 다른 팝업 자리 (알림·미리보기, 실제 픽셀)</param>
+        public void Update(int st, int md, Control invoker, bool typed, IList<Rectangle> avoid)
         {
             if (st == 0 || md < 0 || PasswordWatch.InPassword) { HideNow(); caret = null; return; }
             IntPtr focus = CaretFinder.FocusWindow();
             bool newField = focus != caretFocus;
             if (newField) { caret = null; caretFocus = focus; }
+            DateTime now = DateTime.Now;
+            if (typed || newField) { want = true; burstUntil = now.AddMilliseconds(1000); }
+            double since = (now - asked).TotalMilliseconds;
+            // 클릭 직후엔 앱이 캐럿을 아직 안 옮겼을 수 있어서 (빠르게 번갈아 클릭하면 "없음"을 받고 끝났음) 1초 동안 0.1초마다 다시 확인
+            if (!fromSys && now < burstUntil && since > 100) want = true;
+            // 접근성 정보로 찾은 캐럿은 키 없이 사라질 수 있어서 떠 있는 동안 0.5초마다 다시 확인
+            if (caret != null && !fromSys && since > 500) want = true;
             Rectangle sys;
             bool found;
-            using (Dpi.PerMonitor()) found = Caret.TryGet(out sys);   // 기본 캐럿: 바로 읽힘 (메모장·워드 등)
-            if (found) caret = sys;
-            else if ((typed || newField) && !finding)
+            using (Dpi.PerMonitor()) found = Caret.TryGet(out sys, true);   // 기본 캐럿(보이는 것만): 바로 읽힘 (메모장·워드 등)
+            if (found)
             {
-                // 기본 캐럿이 없는 앱(브라우저 등)은 접근성 정보로 찾음 — 느리고 상대 앱을 무겁게 할 수 있어서 키를 치거나 칸이 바뀔 때만
-                finding = true;
-                CaretFinder.Find(invoker, delegate (Rectangle? r) { finding = false; if (CaretFinder.FocusWindow() == caretFocus) caret = r; });
+                if (sys.Height < 6)
+                {
+                    // Qt: 보이는 기본 캐럿을 2×2 로, 그것도 폭 10 논리px '캐럿 상자'의 왼쪽 끝으로 알려 줌 (윗끝은 맞음).
+                    // 측정(배율 1.75): 실제 캐럿 선 가운데 = 알려 준 x + 9~10px(약 5.2 논리px).
+                    // 높이: 한 줄 입력칸은 글자 줄을 세로 가운데에 두므로 아래 끝 = 칸 위 + 칸 아래 - 캐럿 윗끝
+                    float kk = Dpi.ScaleAt(sys.Location);
+                    if (focus != fieldFocus || typed)   // Qt 는 창 하나에 칸이 여럿이라 클릭·입력 때도 다시 물음
+                    {
+                        if (focus != fieldFocus) field = null;
+                        fieldFocus = focus;
+                        IntPtr asking = focus;
+                        CaretFinder.FocusBounds(invoker, delegate (Rectangle? r) { if (fieldFocus == asking) field = r; });
+                    }
+                    int hgt = field.HasValue ? field.Value.Top + field.Value.Bottom - 2 * sys.Y + (int)Math.Round(2 * kk) : 0; // Qt 는 글자 줄을 칸 가운데보다 약 1논리px 아래에 둠 (실측 4px@175%)
+                    if (hgt < 10 * kk || hgt > 60 * kk) hgt = (int)Math.Round(17 * kk);   // 칸을 모르거나 여러 줄 칸이면 9pt 글자 한 줄 높이로
+                    sys = new Rectangle(sys.X + (int)Math.Round(5.2f * kk), sys.Y, 1, hgt);
+                }
+                caret = sys; fromSys = true;
+            }
+            else
+            {
+                if (fromSys) { caret = null; fromSys = false; }   // 기본 캐럿이 사라졌으면 옛 위치에 남기지 않음
+                if (want && !finding)
+                {
+                    // 기본 캐럿이 없는 앱(브라우저 등)은 접근성 정보로 찾음 — 느리고 상대 앱을 무겁게 할 수 있어서 키를 치거나 칸이 바뀔 때만
+                    want = false; finding = true; asked = DateTime.Now;
+                    CaretFinder.Find(invoker, delegate (Rectangle? r) { finding = false; if (CaretFinder.FocusWindow() == caretFocus && !fromSys) caret = r; }, true);
+                }
             }
             if (Engine.TestMode && (DateTime.Now - logged).TotalMilliseconds > 500) { logged = DateTime.Now; Paths.Write("caretmark st=" + st + " md=" + md + " sys=" + found + " caret=" + caret + " finding=" + finding); }
             if (caret == null) { HideNow(); return; }
@@ -1873,44 +1661,76 @@ namespace HanEngAuto
             {
                 Rectangle c = caret.Value;
                 float k = Dpi.ScaleAt(new Point(c.Left, c.Top));
-                if (st != style || md != mode || Math.Abs(k - scale) > 0.01f) { style = st; mode = md; scale = k; Draw(); }
+                bool odd = (c.Width & 1) == 1;
+                int pd = fromSys ? 0 : 1;
+                if (st != style || md != mode || odd != oddCaret || pd != pad || Math.Abs(k - scale) > 0.01f) { style = st; mode = md; oddCaret = odd; pad = pd; scale = k; Draw(); }
                 Rectangle wa = Screen.FromPoint(new Point(c.Left, c.Top)).WorkingArea;
-                var p = new Point(c.Right + (int)(2 * k), c.Bottom - Height / 3);
-                if (p.Y + Height > wa.Bottom) p.Y = c.Top - Height;       // 화면 아래 끝이면 캐럿 위로
-                if (p.X + Width > wa.Right) p.X = c.Left - Width - 2;     // 오른쪽 끝이면 캐럿 왼쪽
+                // 캐럿 정중앙 바로 아래: 표시 폭의 짝·홀을 캐럿 폭과 맞춰 그렸으므로 (캐럿 폭 - 표시 폭) / 2 가 딱 나눠떨어짐
+                int gap = (int)(3 * k);
+                var p = new Point(c.Left + (c.Width - (Width - pad)) / 2 - pad, c.Bottom + gap);
+                if (p.Y + Height > wa.Bottom || Hits(new Rectangle(p, Size), avoid)) p.Y = c.Top - Height - gap;   // 화면 아래 끝이거나 알림·미리보기와 겹치면 캐럿 위로
+                if (Hits(new Rectangle(p, Size), avoid)) { HideNow(); return; }   // 위도 겹치면 잠깐 숨김
+                if (p.X + Width > wa.Right) p.X = wa.Right - Width;
                 p.X = Math.Max(wa.Left, p.X); p.Y = Math.Max(wa.Top, p.Y);
-                if (!IsShowing || p != Location || newField)   // 칸·창이 바뀌면 맨 위로 다시 올림 (나중에 뜬 '항상 위' 창에 가려지지 않게)
+                if (!IsShowing || newField)   // 새로 뜰 때·칸이 바뀔 때는 바로 그 자리에, 맨 위로 다시 올림 (나중에 뜬 '항상 위' 창에 가려지지 않게)
                 {
+                    anim.Stop(); cur = p; target = p;
                     Location = p;
                     ShowNoActivate(p);
                 }
+                else if (p != target)   // 타자를 치는 동안은 끌려가듯 따라감
+                {
+                    target = p;
+                    if (!anim.Enabled) { lastT = clock.Elapsed.TotalSeconds; anim.Start(); }
+                }
             }
+        }
+
+        static bool Hits(Rectangle r, IList<Rectangle> avoid)
+        {
+            if (avoid != null) foreach (Rectangle a in avoid) if (a.IntersectsWith(r)) return true;
+            return false;
         }
 
         void Draw()
         {
             int s = (int)Math.Round((style == 1 ? 18 : 9) * scale);
-            Size = new Size(s, s);
-            using (var bmp = new Bitmap(s, s, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+            if (((s & 1) == 1) != oddCaret) s++;   // 캐럿 폭과 짝·홀을 맞춤 (정확히 가운데 오게)
+            int w = s, h = s;
+            if (style == 3)
+            {
+                w = (int)Math.Round(28 * scale); h = (int)Math.Round(26 * scale);
+                if (((w & 1) == 1) != oddCaret) w++;
+            }
+            Size = new Size(w + pad, h);   // 반 픽셀 옮길 때는 한 칸 넓혀서 테두리가 잘리지 않게
+            using (var bmp = new Bitmap(w + pad, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
             {
                 using (Graphics g = Graphics.FromImage(bmp))
                 {
                     g.Clear(Color.Transparent);
                     g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                    if (style == 1) Art.StateIcon(g, new RectangleF(0.5f, 0.5f, s - 1f, s - 1f), mode == 1 ? AppState.Hangul : AppState.English, false);
+                    g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;   // 좌표 = 픽셀 경계 → 좌우 대칭 (기본값은 반 칸 어긋나서 측정상 0.5px 오른쪽으로 보였음)
+                    if (pad == 1) g.TranslateTransform(0.5f, 0);
+                    if (style == 3) DrawMac(g, w, h);
+                    else if (style == 1) Art.StateIcon(g, new RectangleF(0.5f, 0.5f, s - 1f, s - 1f), mode == 1 ? AppState.Hangul : AppState.English, false, "한");   // 입력 위치 표시는 '한' / 'A' (트레이 아이콘은 '가' 그대로)
                     else
-                        using (var b = new SolidBrush(Color.FromArgb(230, mode == 1 ? Art.Blue : Art.Amber)))
-                        using (var pen = new Pen(Color.FromArgb(200, Color.White), Math.Max(1f, scale)))
-                        {
-                            g.FillEllipse(b, 1f, 1f, s - 2f, s - 2f);
-                            g.DrawEllipse(pen, 1f, 1f, s - 2f, s - 2f);   // 어두운 배경에서도 보이게 흰 테두리
-                        }
+                    {
+                        // 딱딱한 흰 선 대신: 옅은 흰 테두리 위에 색 점을 얹고, 바깥쪽은 아주 옅은 그림자로 번지게 (밝은·어두운 배경 모두 자연스럽게)
+                        float pw = Math.Max(1f, scale);
+                        var outer = new RectangleF(0, 0, s, s);
+                        var rim = RectangleF.Inflate(outer, -pw * 0.35f, -pw * 0.35f);
+                        var dot = RectangleF.Inflate(outer, -pw * 1.15f, -pw * 1.15f);
+                        Color c = mode == 1 ? Art.Blue : Color.FromArgb(64, 64, 64);   // 영문: 흑백(진회색)
+                        using (var sh = new SolidBrush(Color.FromArgb(26, 0, 0, 0))) g.FillEllipse(sh, outer);
+                        using (var wb = new SolidBrush(Color.FromArgb(150, 255, 255, 255))) g.FillEllipse(wb, rim);
+                        using (var b = new SolidBrush(Color.FromArgb(240, c))) g.FillEllipse(b, dot);
+                    }
                 }
                 IntPtr screen = Native.GetDC(IntPtr.Zero), mem = Native.CreateCompatibleDC(screen), hbmp = bmp.GetHbitmap(Color.FromArgb(0));
                 IntPtr old = Native.SelectObject(mem, hbmp);
                 try
                 {
-                    var size = new Native.SIZE { cx = s, cy = s };
+                    var size = new Native.SIZE { cx = w + pad, cy = h };
                     var src = new Native.POINT();
                     var dst = new Native.POINT { X = Location.X, Y = Location.Y };
                     var blend = new Native.BLENDFUNCTION { BlendOp = 0, SourceConstantAlpha = 255, AlphaFormat = 1 };
@@ -1919,135 +1739,32 @@ namespace HanEngAuto
                 finally { Native.SelectObject(mem, old); Native.DeleteObject(hbmp); Native.DeleteDC(mem); Native.ReleaseDC(IntPtr.Zero, screen); }
             }
         }
-    }
 
-    /// <summary>지금 마우스 커서 그림에서 실제로 보이는 영역 (커서마다 한 번만 계산해서 기억)</summary>
-    static class CursorShape
-    {
-        [StructLayout(LayoutKind.Sequential)] struct ICONINFO { public bool fIcon; public int xHotspot, yHotspot; public IntPtr hbmMask, hbmColor; }
-        [StructLayout(LayoutKind.Sequential)] struct CURSORINFO { public int cbSize, flags; public IntPtr hCursor; public Native.POINT pt; } static readonly int CiSize = Marshal.SizeOf(typeof(CURSORINFO));
-        [StructLayout(LayoutKind.Sequential)] struct BITMAP { public int bmType, bmWidth, bmHeight, bmWidthBytes; public ushort bmPlanes, bmBitsPixel; public IntPtr bmBits; }
-        [StructLayout(LayoutKind.Sequential)] struct BITMAPINFOHEADER { public int biSize, biWidth, biHeight; public short biPlanes, biBitCount; public int biCompression, biSizeImage, biXPelsPerMeter, biYPelsPerMeter, biClrUsed, biClrImportant; }
-        [DllImport("user32.dll")] static extern bool GetCursorInfo(ref CURSORINFO ci);
-        [DllImport("user32.dll")] static extern bool GetIconInfo(IntPtr h, out ICONINFO ii);
-        [DllImport("gdi32.dll")] static extern int GetObject(IntPtr h, int size, out BITMAP bm);
-        [DllImport("gdi32.dll")] static extern int GetDIBits(IntPtr dc, IntPtr bmp, uint start, uint lines, [Out] byte[] bits, ref BITMAPINFOHEADER bi, uint usage);
-
-        // 커서마다 (보이는 영역, 그림 폭) 을 기억
-        static readonly Dictionary<IntPtr, KeyValuePair<Rectangle, int>> cache = new Dictionary<IntPtr, KeyValuePair<Rectangle, int>>();
-        static int baseSize = -1;          // 설정의 마우스 포인터 크기 (기본 32)
-        static DateTime baseRead;
-
-        static CursorShape()
+        /// <summary>맥 스타일: 캐럿 아래 작은 둥근 상자에 '한' / 'A', 옅은 그림자. Windows 가 어두운 테마면 어두운 상자</summary>
+        void DrawMac(Graphics g, int w, int h)
         {
-            // 사용자가 포인터 크기를 바꾸면 다시 잼
-            SystemEvents.UserPreferenceChanged += delegate { lock (cache) { cache.Clear(); baseSize = -1; } };   // 한/영 표시 스레드와 동시에 쓰지 않게 잠금
-        }
-
-        /// <summary>
-        /// 화면에 실제로 그려지는 크기: 설정의 포인터 크기(CursorBaseSize) × 모니터 배율.
-        /// 포인터 크기를 키우면 Windows 가 그림을 확대해서 그리는데, 커서 그림 자체는 작은 원본이라 그대로 재면 실제보다 작게 나옴.
-        /// </summary>
-        static int DrawnSize(float scale)
-        {
-            if (baseSize < 0 || (DateTime.Now - baseRead).TotalSeconds > 5)
+            bool dark = false;
+            try { object v = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1); dark = v is int && (int)v == 0; } catch { }
+            float m = 3 * scale;   // 그림자 여백
+            var body = new RectangleF(m, m * 0.6f, w - 2 * m, h - 2 * m);
+            float rad = 5.5f * scale;
+            for (int i = 3; i >= 1; i--)   // 아래로 살짝 퍼지는 그림자
             {
-                baseRead = DateTime.Now;
-                baseSize = 32;
-                try
-                {
-                    using (var k = Registry.CurrentUser.OpenSubKey(@"Control Panel\Cursors"))
-                    {
-                        object v = k == null ? null : k.GetValue("CursorBaseSize");
-                        if (v is int && (int)v >= 16 && (int)v <= 512) baseSize = (int)v;
-                    }
-                }
-                catch { }
+                var sh = RectangleF.Inflate(body, i * scale * 0.8f, i * scale * 0.8f);
+                sh.Offset(0, scale);
+                using (var path = Art.RoundRect(sh, rad + i * scale * 0.8f))
+                using (var b = new SolidBrush(Color.FromArgb(dark ? 28 : 14, 0, 0, 0))) g.FillPath(b, path);
             }
-            return (int)Math.Round(baseSize * scale);
-        }
-
-        public static Rectangle VisibleBox(float scale)
-        {
-            lock (cache) return VisibleBoxLocked(scale);
-        }
-
-        static Rectangle VisibleBoxLocked(float scale)
-        {
-            var ci = new CURSORINFO { cbSize = CiSize };
-            KeyValuePair<Rectangle, int> m;
-            if (GetCursorInfo(ref ci) && ci.hCursor != IntPtr.Zero)
+            using (var path = Art.RoundRect(body, rad))
             {
-                if (!cache.TryGetValue(ci.hCursor, out m))
-                {
-                    int bmpW;
-                    Rectangle measured = Measure(ci.hCursor, out bmpW);
-                    m = new KeyValuePair<Rectangle, int>(measured, bmpW);
-                    if (cache.Count > 64) cache.Clear();
-                    cache[ci.hCursor] = m;
-                }
-                if (!m.Key.IsEmpty)
-                {
-                    // 그림 크기 → 화면에 그려지는 크기로 확대 (작게 그려지는 경우는 그대로)
-                    float f = Math.Max(1f, DrawnSize(scale) / (float)Math.Max(1, m.Value));
-                    Rectangle b = m.Key;
-                    return Rectangle.FromLTRB((int)Math.Floor(b.Left * f), (int)Math.Floor(b.Top * f), (int)Math.Ceiling(b.Right * f), (int)Math.Ceiling(b.Bottom * f));
-                }
+                using (var b = new SolidBrush(dark ? Color.FromArgb(245, 58, 58, 60) : Color.FromArgb(245, 246, 246, 246))) g.FillPath(b, path);
+                using (var pen = new Pen(dark ? Color.FromArgb(50, 255, 255, 255) : Color.FromArgb(45, 0, 0, 0), Math.Max(1f, scale * 0.6f))) g.DrawPath(pen, path);
             }
-            int s = DrawnSize(scale);   // 모르면 일반 화살표 모양으로 가정
-            return new Rectangle(0, 0, s * 2 / 3, s);
-        }
-
-        static Rectangle Measure(IntPtr hCursor, out int bmpWidth)
-        {
-            bmpWidth = 32;
-            ICONINFO ii;
-            if (!GetIconInfo(hCursor, out ii)) return Rectangle.Empty;
-            try
+            using (var fg = new SolidBrush(dark ? Color.FromArgb(242, 242, 247) : Color.FromArgb(29, 29, 31)))
             {
-                BITMAP bm;
-                if (ii.hbmMask == IntPtr.Zero || GetObject(ii.hbmMask, Marshal.SizeOf(typeof(BITMAP)), out bm) == 0) return Rectangle.Empty;
-                bool mono = ii.hbmColor == IntPtr.Zero;   // 흑백 커서는 마스크가 위(AND)/아래(XOR) 두 장
-                int w = bm.bmWidth, h = mono ? bm.bmHeight / 2 : bm.bmHeight;
-                bmpWidth = w;
-                int[] mask = ReadPixels(ii.hbmMask, w, bm.bmHeight);
-                int[] color = mono ? null : ReadPixels(ii.hbmColor, w, h);
-                bool anyAlpha = false;
-                if (color != null) foreach (int px in color) if (((px >> 24) & 0xFF) != 0) { anyAlpha = true; break; }
-
-                int minX = w, minY = h, maxX = -1, maxY = -1;
-                for (int y = 0; y < h; y++)
-                    for (int x = 0; x < w; x++)
-                    {
-                        bool andBit = (mask[y * w + x] & 0xFFFFFF) != 0;   // 흰색 = 투명/반전
-                        bool visible;
-                        if (mono) visible = !andBit || (mask[(y + h) * w + x] & 0xFFFFFF) != 0;   // 그려지거나 반전되는 점 (I 커서는 반전)
-                        else if (anyAlpha) visible = ((color[y * w + x] >> 24) & 0xFF) > 16;
-                        else visible = !andBit;
-                        if (!visible) continue;
-                        if (x < minX) minX = x; if (x > maxX) maxX = x;
-                        if (y < minY) minY = y; if (y > maxY) maxY = y;
-                    }
-                if (maxX < 0) return Rectangle.Empty;
-                return Rectangle.FromLTRB(minX - ii.xHotspot, minY - ii.yHotspot, maxX + 1 - ii.xHotspot, maxY + 1 - ii.yHotspot);
+                if (mode == 1) Art.FillGlyph(g, "한", "Malgun Gothic", FontStyle.Bold, body, 0.56f, fg);
+                else Art.FillGlyph(g, "A", "Segoe UI", FontStyle.Bold, body, 0.50f, fg);
             }
-            finally
-            {
-                if (ii.hbmMask != IntPtr.Zero) Native.DeleteObject(ii.hbmMask);
-                if (ii.hbmColor != IntPtr.Zero) Native.DeleteObject(ii.hbmColor);
-            }
-        }
-
-        static int[] ReadPixels(IntPtr hbm, int w, int h)
-        {
-            var bi = new BITMAPINFOHEADER { biSize = Marshal.SizeOf(typeof(BITMAPINFOHEADER)), biWidth = w, biHeight = -h, biPlanes = 1, biBitCount = 32 };
-            var bytes = new byte[w * h * 4];
-            IntPtr dc = Native.GetDC(IntPtr.Zero);
-            try { GetDIBits(dc, hbm, 0, (uint)h, bytes, ref bi, 0); }
-            finally { Native.ReleaseDC(IntPtr.Zero, dc); }
-            var px = new int[w * h];
-            Buffer.BlockCopy(bytes, 0, px, 0, bytes.Length);
-            return px;
         }
     }
 
@@ -2116,7 +1833,6 @@ namespace HanEngAuto
         public event Action<int, int> MouseMoved;     // 마우스 위치 (모니터별 실제 픽셀 좌표 — 저수준 후킹이 주는 값)
         public event Action<string> PreviewChanged;   // 입력 중 미리보기 (null 이면 숨김)
         public event Action<bool> SelectionRequested; // "선택한 글 변환" 단축키 (true: 한/영 키로 불림 → 선택한 글이 없으면 한/영만 전환)
-        public event Action<int, bool> ModeShown;     // 커서 옆 한/영 표시 (모드, 입력칸에 있을 때만 보일지)
         public event Action ImeWarning;               // 한국어 입력기가 아닌 창
 
         readonly Settings S;
@@ -2142,7 +1858,6 @@ namespace HanEngAuto
         const int MaxRecheck = 4;   // 짧은 단어가 여러 개 이어질 수 있음 (sk sms tjdnfdp tkfdk → 나 는 서울에 살아)
         bool justSpaced;                // 방금 띄어쓰기를 쳤음 ("지금 바로 변환" 으로 앞 단어를 바꿀 수 있음)
         string preview;                 // 지금 보여주는 미리보기
-        int shownMode = -1;             // 커서 옆 표시용
         bool imeGuardDone;              // 이 창에서 한국어 입력기 지키기를 이미 했는지
         volatile bool inputSeen;        // 지난 확인 이후 키보드/클릭 입력이 있었는지 (없으면 한/영 상태를 다시 묻지 않음)
         int idleTicks;
@@ -2187,7 +1902,6 @@ namespace HanEngAuto
                 verifyTarget = -1;
                 CachedMode = -1;
                 lastMode = -1;
-                shownMode = -1;
                 clickPending = hangulKeyPressed = false;
             }
             capsWasOn = false;   // 다시 켜지면 Caps Lock 시간을 처음부터 셈 (게임 끝나자마자 꺼지지 않게)
@@ -2255,14 +1969,6 @@ namespace HanEngAuto
             mode = KeepModeAcrossFields(focus, mode, out moved);
             CachedMode = mode;
 
-            // 커서 옆 한/영 표시: 한/영이 바뀌었거나, 다른 입력칸으로 옮겼을 때 (변환 직후는 알림이 대신함)
-            if (S.ModeBadge && mode >= 0 && verifyTarget < 0 && ModeShown != null)
-            {
-                if (shownMode >= 0 && mode != shownMode) ModeShown(mode, false);
-                else if (moved) ModeShown(mode, true);
-            }
-            if (mode >= 0) shownMode = mode;
-
             // 한국어 입력기 지키기: 창마다 한 번만 (사용자가 일부러 바꾼 건 다시 건드리지 않음)
             if (S.ImeGuard > 0 && !imeGuardDone && mode < 0 && fg != IntPtr.Zero)
             {
@@ -2307,8 +2013,9 @@ namespace HanEngAuto
             // 옮긴 순간뿐 아니라 조금 뒤에 창이 스스로 영어로 되돌려도(브라우저·메신저 등) 마지막으로 쓰던 상태로 다시 맞춤
             if (ModeRule.ShouldRestore(S.KeepMode, moved, now < settleUntil, userToggled, lastMode, mode))
             {
-                bool ok = Ime.SetMode(lastMode == 1) && Ime.GetMode() == lastMode;
-                if (!ok) { var seq = new Input(); seq.Key(VK_HANGUL); seq.Send(); keepInjected = true; }
+                // 메시지가 아예 안 통했을 때만 한/영 키를 대신 누름. 메시지는 받았는데 그대로인 칸은 한/영 입력이 꺼진 곳(버튼 등)이라
+                // 키를 보내면 안 됨 — 예전엔 여기서 클릭 중인 버튼에 한/영 키를 계속 보내 '추가'·'삭제' 클릭이 씹혔음 (실측: 버튼은 늘 '영', 바꾸기 메시지는 받고 무시)
+                if (!Ime.SetMode(lastMode == 1)) { var seq = new Input(); seq.Key(VK_HANGUL); seq.Send(); keepInjected = true; }
                 mode = lastMode;
             }
             lastFocus = focus;

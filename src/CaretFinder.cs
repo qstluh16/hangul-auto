@@ -127,11 +127,16 @@ namespace HanEngAuto
         /// </summary>
         static readonly uint OwnPid = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
 
-        public static void Find(Control invoker, Action<Rectangle?> done)
+        /// <param name="strict">캐럿이 분명할 때만 (입력 위치 표시용): 숨긴 캐럿·입력칸이 아닌 요소·칸 테두리로 짐작한 자리는 버림</param>
+        public static void Find(Control invoker, Action<Rectangle?> done, bool strict = false)
         {
             Rectangle r;
-            bool found;
-            using (Dpi.PerMonitor()) found = Caret.TryGet(out r);   // 실제 픽셀 좌표 (보조 모니터 대응)
+            bool found, hiddenSys = false;
+            using (Dpi.PerMonitor())
+            {
+                found = Caret.TryGet(out r, strict);   // 실제 픽셀 좌표 (보조 모니터 대응)
+                if (!found && strict) hiddenSys = Caret.TryGet(out r);   // 안 보이는 기본 캐럿만 있음 (Qt 등)
+            }
             if (found) { done(r); return; }
 
             IntPtr focus = FocusWindow();
@@ -144,14 +149,19 @@ namespace HanEngAuto
                 Rectangle? res = null;
                 using (Dpi.PerMonitor())
                 {
-                    try { res = FromMsaa(focus); } catch { }
-                    if (res == null) { try { res = Uia.Caret(); } catch { } }
+                    Rectangle? m = null, u = null;
+                    try { m = FromMsaa(focus, strict); } catch { }
+                    try { u = Uia.Caret(strict || (m != null && !hiddenSys)); } catch { }
+                    // 숨긴 기본 캐럿이 있으면(Qt·크롬 계열) MSAA 가 그 자리를 줄 수 있어 혼자서는 안 씀 — UIA 와 같은 자리일 때 보정에만
+                    if (hiddenSys) res = u.HasValue ? CaretMath.Refine(u.Value, m) : (Rectangle?)null;
+                    else res = m.HasValue ? CaretMath.Refine(m.Value, u) : u;
                 }
                 try { invoker.BeginInvoke(done, res); } catch { }
             });
         }
 
-        static Rectangle? FromMsaa(IntPtr hwnd)
+        /// <param name="strict">안 보이는 캐럿은 버림. 측정: 크롬 계열은 입력칸 밖을 클릭한 뒤에도 옛 캐럿 자리를 주지만 상태에 STATE_SYSTEM_INVISIBLE 이 붙음 (입력칸 안이면 0)</param>
+        static Rectangle? FromMsaa(IntPtr hwnd, bool strict)
         {
             object o;
             if (AccessibleObjectFromWindow(hwnd, 0xFFFFFFF8 /*OBJID_CARET*/, ref IID_IAccessible, out o) != 0 || o == null) return null;
@@ -159,6 +169,11 @@ namespace HanEngAuto
             {
                 var acc = o as Accessibility.IAccessible;
                 if (acc == null) return null;
+                if (strict)
+                {
+                    object st = acc.get_accState(0);
+                    if (!(st is int) || (((int)st) & 0x8000 /*STATE_SYSTEM_INVISIBLE*/) != 0) return null;
+                }
                 int l, t, w, h;
                 acc.accLocation(out l, out t, out w, out h, 0 /*CHILDID_SELF*/);
                 if ((w <= 0 && h <= 0) || (l == 0 && t == 0)) return null;
@@ -167,13 +182,33 @@ namespace HanEngAuto
             finally { Marshal.ReleaseComObject(o); }
         }
 
+        /// <summary>지금 포커스된 입력칸의 화면 영역(실제 픽셀)을 백그라운드에서 물어서 done 을 UI 스레드에서 호출 (모르면 null)</summary>
+        public static void FocusBounds(Control invoker, Action<Rectangle?> done)
+        {
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                Rectangle? r = null;
+                using (Dpi.PerMonitor()) { try { r = Uia.FocusBounds(); } catch { } }
+                try { invoker.BeginInvoke(done, r); } catch { }
+            });
+        }
+
         /// <summary>UI Automation 은 처음 쓸 때만 불러옴 (안 쓰면 메모리를 차지하지 않음)</summary>
         static class Uia
         {
-            public static Rectangle? Caret()
+            public static Rectangle? FocusBounds()
             {
                 AutomationElement el = AutomationElement.FocusedElement;
                 if (el == null) return null;
+                System.Windows.Rect b = el.Current.BoundingRectangle;   // (Qt 는 글꼴 크기 정보를 주지 않아서 칸 영역을 씀)
+                if (b.IsEmpty || b.Width <= 0 || b.Height <= 0) return null;
+                return new Rectangle((int)b.Left, (int)b.Top, (int)b.Width, (int)b.Height);
+            }
+
+            public static Rectangle? Caret(bool strict)
+            {
+                AutomationElement el = AutomationElement.FocusedElement;
+                if (el == null || (strict && !Editable(el))) return null;   // 버튼·목록·카드·읽기 전용 페이지 등 글을 칠 수 없는 곳엔 캐럿이 없음
                 object p;
                 if (el.TryGetCurrentPattern(TextPattern.Pattern, out p))
                 {
@@ -191,15 +226,29 @@ namespace HanEngAuto
                         if (rects.Length > 0)
                         {
                             System.Windows.Rect rr = rects[rects.Length - 1];
-                            return new Rectangle((int)rr.Right, (int)rr.Top, 1, (int)Math.Max(1, rr.Height));
+                            // 접힌 선택(크롬 계열은 캐럿 자리에 폭 1 영역을 줌)은 왼쪽 끝이 캐럿, 앞 글자 영역이면 오른쪽 끝
+                            return new Rectangle((int)(rr.Width <= 1.5 ? rr.Left : rr.Right), (int)rr.Top, 1, (int)Math.Max(1, rr.Height));
                         }
                     }
                 }
+                if (strict) return null;   // 글자 위치를 모르면 짐작해서 표시하지 않음
                 // 글동 위치를 못 주는 입력칸이면 그 칸의 아래 왼쪽
                 System.Windows.Rect b = el.Current.BoundingRectangle;
                 if (!b.IsEmpty && b.Width > 0 && b.Height > 0 && b.Height < 400)
                     return new Rectangle((int)b.Left + 6, (int)b.Top, 1, (int)b.Height);
                 return null;
+            }
+
+            /// <summary>
+            /// 글을 칠 수 있는 칸: 입력칸·문서 종류이고 읽기 전용이 아님.
+            /// (Qt 는 목록 항목·카드도 '값 바꿀 수 있음'으로 알려서 그것만으로는 판단하지 않음)
+            /// </summary>
+            static bool Editable(AutomationElement el)
+            {
+                ControlType t = el.Current.ControlType;
+                if (t != ControlType.Edit && t != ControlType.Document) return false;
+                object v;
+                return !el.TryGetCurrentPattern(ValuePattern.Pattern, out v) || !((ValuePattern)v).Current.IsReadOnly;
             }
         }
     }

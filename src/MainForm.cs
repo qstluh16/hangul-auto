@@ -99,7 +99,7 @@ namespace HanEngAuto
         }
 
         Panel header;
-        Toggle tMaster, tConvert, tPunct, tTail, tNotify, tCaps, tKeep, tStartup, tLearn, tHideIdle, tHideTyping, tAc, tFs, tRecheck, tPreview, tBadge, tCapsTimer, tCapsHangul, tWinGames;
+        Toggle tMaster, tConvert, tPunct, tTail, tNotify, tCaps, tKeep, tStartup, tLearn, tHideIdle, tHideTyping, tAc, tFs, tRecheck, tPreview, tCapsTimer, tCapsHangul, tWinGames;
         ComboBox cbLevel, cbImeGuard, cbCaretMark;
         Label lblDiag;
         TextBox txtForce;
@@ -242,7 +242,6 @@ namespace HanEngAuto
             cbCaretMark.SelectedIndex = s.CaretMark;
             tRecheck.Set(s.Recheck);
             tPreview.Set(s.Preview);
-            tBadge.Set(s.ModeBadge);
             tLearn.Set(s.LearnUndo);
             numLearn.Value = s.LearnCount;
             numLearn.Enabled = s.LearnUndo;
@@ -505,19 +504,17 @@ namespace HanEngAuto
         {
             Panel p = NewPage();
             const int RH = 66;
-            Panel card = Card(p, 16, RH * 4);
+            Panel card = Card(p, 16, RH * 3);
             tNotify = Row(card, 0, RH, "변환 알림", "바뀔 때 입력 위치 근처에 'dkssud → 안녕' 을 잠깐 보여줍니다. X 를 누르면 되돌립니다.", NewToggle(), false);
             tPreview = Row(card, RH, RH, "입력 중 미리보기", "단어를 치는 동안 Space 를 누르면 어떻게 바뀔지 미리 보여줍니다. 누르면 바로 바뀌고, X 를 누르면 안 바뀝니다.", NewToggle(), false);
-            tBadge = Row(card, RH * 2, RH, "마우스 커서 옆 한/영 표시", "마우스가 글자 입력 커서(I) 위에 있을 때, 그리고 한/영이 바뀔 때 마우스 옆에 '가' / 'A' 를 보여주고 따라다닙니다.", NewToggle(), false);
-            cbCaretMark = NewCombo(new[] { "끄기", "기본 (가 / A)", "간소화 (색 점)" });
-            Row(card, RH * 3, RH, "입력 위치 옆 한/영 표시", "글자를 치는 자리(깜빡이는 I 커서) 오른쪽 아래에 '가'/'A' 또는 색 점(한글 파랑 · 영문 주황)을 계속 보여줍니다.", cbCaretMark, true);
+            cbCaretMark = NewCombo(new[] { "끄기", "기본 (한 / A)", "간소화 (색 점)", "맥 스타일 (한 / A)" });
+            Row(card, RH * 2, RH, "입력 위치 옆 한/영 표시", "글자를 치는 자리(깜빡이는 I 커서) 바로 아래에 '한'/'A', 색 점(한글 파랑 · 영문 회색), 또는 맥처럼 작은 둥근 상자('한'/'A')를 보여줍니다.", cbCaretMark, true);
             cbCaretMark.SelectedIndexChanged += delegate { app.S.CaretMark = cbCaretMark.SelectedIndex; Save(); };
             tNotify.CheckedChanged += delegate { app.S.Notify = tNotify.Checked; Save(); };
             tPreview.CheckedChanged += delegate { app.S.Preview = tPreview.Checked; Save(); };
-            tBadge.CheckedChanged += delegate { app.S.ModeBadge = tBadge.Checked; Save(); };
 
             // 최근 변환 기록은 버튼을 눌러야 보임 (창을 열 때마다 다시 숨겨짐)
-            int y = 16 + RH * 4 + 16;
+            int y = 16 + RH * 3 + 16;
             var btnShow = FlatButton("최근 변환 기록 보기", 16, y, 180);
             p.Controls.Add(btnShow);
             int listH = H - PageTop - (y + 38) - 50;
@@ -529,7 +526,7 @@ namespace HanEngAuto
             {
                 int i = lstRecent.SelectedIndex;
                 if (i < 0 || i >= app.Recent.Count) return;
-                app.AddIgnore(app.Recent[i].D.KeyString);
+                app.AddIgnore(app.Recent[i].D.Original);   // 남기려던 모습 그대로 (목록에 '딮기 ⥇ elvrl' 처럼 보임)
                 RefreshAll();
             };
             p.Controls.Add(btnToIgnore);
@@ -553,11 +550,12 @@ namespace HanEngAuto
 
             // 바꾸지 않을 단어
             Lbl(p, "바꾸지 않을 단어 (예외)", fBold, Text1, 18, 14, W - 36, 22);
-            Lbl(p, "자동으로 바꾸지 않습니다. 영어로 남길 단어(rock)와 한글로 남길 단어(안녕) 모두 넣을 수 있고, 한글로 적든 자판 그대로(dkssud) 적든 같은 단어로 저장됩니다.",
+            Lbl(p, "남길 단어를 그대로 적으세요. 목록의 빨간 X 화살표('넵 ×→ spq')는 넵을 spq 로 바꾸지 않는다는 뜻입니다. 영어(rock)·한글(안녕) 모두 됩니다.",
                 fSmall, Text2, 18, 36, W - 36, 34);
             lstIgnore = new ListBox { Location = new Point(16, 72), Size = new Size(W - 32, half - 72 - 44), BorderStyle = BorderStyle.FixedSingle, IntegralHeight = false };
+            ArrowList(lstIgnore, true);
             p.Controls.Add(lstIgnore);
-            txtWord = WordInput(p, half - 38, delegate { AddIgnoreFromBox(); }, delegate
+            txtWord = WordInput(p, lstIgnore, half - 38, delegate { AddIgnoreFromBox(); }, delegate
             {
                 int i = lstIgnore.SelectedIndex;
                 if (i < 0 || i >= ignoreKeys.Count) return;
@@ -569,11 +567,12 @@ namespace HanEngAuto
             // 항상 바꿀 단어
             int y = half + 8;
             Lbl(p, "항상 바꿀 단어", fBold, Text1, 18, y, W - 36, 22);
-            Lbl(p, "원래는 안 바뀌던 단어를 바뀌게 합니다. 바뀐 뒤의 모습으로 적으세요. 예: '해' → 영문 상태에서 go 를 쳐도 해로, 'dot' → 한글 상태에서 앳을 쳐도 dot 으로.",
+            Lbl(p, "원래는 안 바뀌던 단어를 바뀌게 합니다. 바뀐 뒤의 모습으로 적으세요. 'dot → 앳' 은 dot 을 넣었다는 뜻으로, 한글 상태에서 앳을 치면 dot 이 됩니다.",
                 fSmall, Text2, 18, y + 22, W - 36, 34);
             lstForce = new ListBox { Location = new Point(16, y + 58), Size = new Size(W - 32, (H - PageTop) - (y + 58) - 46), BorderStyle = BorderStyle.FixedSingle, IntegralHeight = false };
+            ArrowList(lstForce, false);
             p.Controls.Add(lstForce);
-            txtForce = WordInput(p, H - PageTop - 40, delegate { AddForceFromBox(); }, delegate
+            txtForce = WordInput(p, lstForce, H - PageTop - 40, delegate { AddForceFromBox(); }, delegate
             {
                 int i = lstForce.SelectedIndex;
                 if (i < 0 || i >= forceItems.Count) return;
@@ -581,10 +580,56 @@ namespace HanEngAuto
                 app.IgnoreVersion++;
                 RefreshAll();
             });
+            foreach (Control c in p.Controls)   // 제목·설명 글자를 눌러도 선택 풀기
+                if (c is Label) c.MouseDown += delegate { lstIgnore.ClearSelected(); lstForce.ClearSelected(); };
             return p;
         }
 
-        TextBox WordInput(Panel p, int y, MethodInvoker onAdd, MethodInvoker onDelete)
+        /// <summary>
+        /// '적은 단어 \t 짝 단어' 항목을 가운데 화살표와 함께 그림. 화살표는 글꼴에 없을 수 있어서 직접 그림.
+        /// blocked: 바꾸지 않을 단어 → 빨간 화살표에 X (⥇), 아니면 파란 화살표 (→)
+        /// </summary>
+        void ArrowList(ListBox lb, bool blocked)
+        {
+            lb.DrawMode = DrawMode.OwnerDrawFixed;
+            lb.ItemHeight = lb.Font.Height + (int)(8 * k);
+            lb.DrawItem += delegate (object s, DrawItemEventArgs e)
+            {
+                if (e.Index < 0) return;
+                e.DrawBackground();
+                bool sel = (e.State & DrawItemState.Selected) != 0;
+                string[] part = lb.Items[e.Index].ToString().Split('\t');
+                var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
+                Rectangle b = e.Bounds;
+                int x = b.Left + (int)(8 * k);
+                Size left = TextRenderer.MeasureText(e.Graphics, part[0], e.Font, b.Size, flags);
+                TextRenderer.DrawText(e.Graphics, part[0], e.Font, new Rectangle(x, b.Top, left.Width + 2, b.Height), sel ? e.ForeColor : Text1, flags);
+                if (part.Length < 2) return;
+                float ax = x + left.Width + 10 * k, aw = 26 * k, my = b.Top + b.Height / 2f;
+                Color ac = sel ? e.ForeColor : blocked ? Color.FromArgb(220, 38, 38) : Color.FromArgb(37, 99, 235);
+                var old = e.Graphics.SmoothingMode;
+                e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using (var pen = new Pen(ac, Math.Max(1.5f, 1.8f * k)))
+                {
+                    pen.StartCap = pen.EndCap = System.Drawing.Drawing2D.LineCap.Round;
+                    float hs = 5 * k;
+                    e.Graphics.DrawLine(pen, ax, my, ax + aw, my);
+                    e.Graphics.DrawLine(pen, ax + aw - hs, my - hs, ax + aw, my);
+                    e.Graphics.DrawLine(pen, ax + aw - hs, my + hs, ax + aw, my);
+                    if (blocked)   // 화살표 가운데에 X: 바뀌지 않음
+                    {
+                        float cx = ax + aw / 2 - 1 * k, xs = 4 * k;
+                        e.Graphics.DrawLine(pen, cx - xs, my - xs, cx + xs, my + xs);
+                        e.Graphics.DrawLine(pen, cx - xs, my + xs, cx + xs, my - xs);
+                    }
+                }
+                e.Graphics.SmoothingMode = old;
+                int rx = (int)(ax + aw + 10 * k);
+                TextRenderer.DrawText(e.Graphics, part[1], e.Font, new Rectangle(rx, b.Top, b.Right - rx, b.Height), sel ? e.ForeColor : Text2, flags);
+            };
+        }
+
+        TextBox WordInput(Panel p, ListBox list, int y, MethodInvoker onAdd, MethodInvoker onDelete)
         {
             var box = new TextBox { Location = new Point(16, y + 2), Size = new Size(W - 200, 26), BorderStyle = BorderStyle.FixedSingle, Font = fWord };
             p.Controls.Add(box);
@@ -595,7 +640,18 @@ namespace HanEngAuto
             box.KeyDown += delegate (object s, KeyEventArgs e) { if (e.KeyCode == Keys.Enter) { onAdd(); e.SuppressKeyPress = true; } };
             p.Controls.Add(btnAdd);
             p.Controls.Add(btnDel);
+            // 다른 곳을 누르면 선택(파란 줄)을 풂. 단 그 목록의 '삭제'를 누른 경우는 지울 단어를 알아야 하니 그대로 둠
+            list.Leave += delegate { BeginInvoke((MethodInvoker)delegate { if (ActiveControl != btnDel) list.ClearSelected(); }); };
+            p.MouseDown += delegate { list.ClearSelected(); };   // 빈 곳은 포커스를 안 가져가서 Leave 가 안 생김
             return box;
+        }
+
+        /// <summary>키로만 저장된 단어를 남기려던 모습으로 짐작: 한글 글자로 딱 맞게 조합되고 영어 단어가 아니면 한글 (elvrl → 딮기, rock → rock)</summary>
+        string GuessKept(string key)
+        {
+            string h = Hangul.FromKeys(key);
+            foreach (char c in h) if (c < 0xAC00 || c > 0xD7A3) return key;
+            return app.Detector.IsEnglishWord(key) ? key : h;
         }
 
         void AddIgnoreFromBox()
@@ -681,9 +737,8 @@ namespace HanEngAuto
 
             Panel card = Card(p, 126, 244);
             tAc = Row(card, 0, 92, "안티치트 감지 시 완전히 멈추기 (권장)", "Vanguard, EasyAntiCheat, BattlEye, FACEIT, nProtect, BlackCipher, XIGNCODE 등이 실행 중이면 키보드 후킹을 해제하고 어떤 입력도 보내지 않습니다.", NewToggle(), false);
-            tFs = Row(card, 92, 76, "전체 화면 프로그램에서 멈추기", "제목 표시줄 없이 화면 전체를 덮는 창(게임 등)이 앞에 있으면 멈춥니다.", NewToggle(), false);
-            int known = Guard.WinGames().Count;
-            tWinGames = Row(card, 168, 76, "윈도우가 아는 게임에서 멈추기", "윈도우 게임 바가 게임으로 기억한 프로그램(지금 " + known + "개)이 앞에 있으면 멈춥니다. 아래 목록에 적지 않아도 됩니다.", NewToggle(), true);
+            tFs = Row(card, 92, 76, "전체 화면 프로그램에서 멈추기", "제목 표시줄 없이 화면 전체를 덮는 창이 앞에 있으면 멈춥니다.", NewToggle(), false);
+            tWinGames = Row(card, 168, 76, "윈도우가 아는 게임에서 멈추기", "윈도우 게임 바가 게임으로 기억한 프로그램이 앞에 있으면 멈춥니다. 아래 목록에 적지 않아도 됩니다.", NewToggle(), true);
             tWinGames.CheckedChanged += delegate { app.S.WinGames = tWinGames.Checked; Save(); };
             tAc.CheckedChanged += delegate
             {
@@ -807,7 +862,12 @@ namespace HanEngAuto
                 ignoreKeys.AddRange(app.Ignore.List());
                 lstIgnore.BeginUpdate();
                 lstIgnore.Items.Clear();
-                foreach (string w in ignoreKeys) lstIgnore.Items.Add(w + "    (" + Hangul.FromKeys(w) + ")");
+                foreach (string key in ignoreKeys)
+                {
+                    string kept = app.Ignore.Written(key);
+                    if (kept == key) kept = GuessKept(key);   // 예전처럼 키로만 저장된 단어
+                    lstIgnore.Items.Add(kept + "\t" + (ForceStore.IsHangulTarget(kept) ? key : Hangul.FromKeys(key)));
+                }
                 lstIgnore.EndUpdate();
 
                 forceItems.Clear();
@@ -817,9 +877,7 @@ namespace HanEngAuto
                 foreach (string w in forceItems)
                 {
                     string keys = ForceStore.Keys(w);
-                    lstForce.Items.Add(ForceStore.IsHangulTarget(w)
-                        ? w + "    ← 영문 상태에서 " + keys + " 를 치면"
-                        : w + "    ← 한글 상태에서 " + Hangul.FromKeys(keys) + " 를 치면");
+                    lstForce.Items.Add(w + "\t" + (ForceStore.IsHangulTarget(w) ? keys : Hangul.FromKeys(keys)));
                 }
                 lstForce.EndUpdate();
             }

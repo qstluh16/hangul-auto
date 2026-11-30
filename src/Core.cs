@@ -1,10 +1,30 @@
 // 한/영 자동 전환 - 핵심 로직 (UI/후킹과 무관, 테스트 가능)
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Text;
 
 namespace HanEngAuto
 {
+    /// <summary>입력 위치 표시의 계산 (화면과 무관해서 테스트 가능)</summary>
+    public static class CaretMath
+    {
+        /// <summary>시간 기반 지수 감속: 프레임 간격이 달라도 같은 빠르기로 목표에 다가감</summary>
+        public static float Ease(float from, float to, double dt, double tau) { return from + (to - from) * (float)(1 - Math.Exp(-dt / tau)); }
+
+        /// <summary>
+        /// 크롬 계열은 한글처럼 폭이 소수점인 글자 뒤에서 MSAA·UIA 캐럿 x 가 1px 씩 엇갈림. 둘 다 소수점을 버린 값이라 왼쪽으로만 틀림
+        /// (측정: MSAA 488·UIA 489·실제 489 / 다른 배율 화면에서 MSAA 4653·UIA 4652·실제 4653) → 같은 자리(2px 안, 같은 줄)면 큰 쪽.
+        /// </summary>
+        public static Rectangle Refine(Rectangle msaa, Rectangle? uia)   // 두 값은 바꿔 넣어도 됨 (x 만 큰 쪽, 나머지는 첫 값)
+        {
+            if (!uia.HasValue) return msaa;
+            Rectangle u = uia.Value;
+            if (Math.Abs(u.X - msaa.X) > 2 || u.Bottom <= msaa.Top || u.Top >= msaa.Bottom) return msaa;
+            return new Rectangle(Math.Max(u.X, msaa.X), msaa.Y, msaa.Width, msaa.Height);
+        }
+    }
+
     /// <summary>물리 키 한 번의 입력 (영문 알파벳 키 기준)</summary>
     public struct Stroke
     {

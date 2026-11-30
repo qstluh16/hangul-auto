@@ -1,6 +1,7 @@
-﻿// 핵심 로직 테스트 (콘솔용): build.bat test
+// 핵심 로직 테스트 (콘솔용): build.bat test
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Text;
 
 namespace HanEngAuto
@@ -142,6 +143,14 @@ namespace HanEngAuto
             Check(Hangul.ToKeys("값이 왜") == "rkqtdldho", "ToKeys 값이 왜 -> " + Hangul.ToKeys("값이 왜"));
             Check(Hangul.ToKeys("Rock") == "rock", "ToKeys Rock -> " + Hangul.ToKeys("Rock"));
             Check(Hangul.FromKeys("dkssud") == "안녕", "FromKeys dkssud -> " + Hangul.FromKeys("dkssud"));
+            // 입력 위치 표시가 끌려가듯 따라가기: 0초면 그대로, 한 번에 넘어가지 않음, 0.15초면 95% 넘게 도착, 프레임 간격과 무관
+            Check(CaretMath.Refine(new Rectangle(488, 154, 1, 28), new Rectangle(489, 152, 1, 30)).X == 489, "Refine: 엇갈리면 큰 쪽 (UIA)");
+            Check(CaretMath.Refine(new Rectangle(4653, 848, 1, 20), new Rectangle(4652, 847, 1, 21)).X == 4653, "Refine: 엇갈리면 큰 쪽 (MSAA)");
+            Check(CaretMath.Refine(new Rectangle(488, 154, 1, 28), new Rectangle(600, 152, 1, 30)).X == 488, "Refine: 먼 UIA 값은 무시");
+            Check(CaretMath.Refine(new Rectangle(488, 154, 1, 28), null).X == 488, "Refine: UIA 없으면 MSAA");
+            Check(CaretMath.Ease(0, 100, 0, 0.045) == 0, "Ease dt=0 -> 안 움직임");
+            float e1 = CaretMath.Ease(0, 100, 0.016, 0.045), e2 = CaretMath.Ease(CaretMath.Ease(0, 100, 0.008, 0.045), 100, 0.008, 0.045), e3 = CaretMath.Ease(0, 100, 0.15, 0.045);
+            Check(e1 > 0 && e1 < 100 && Math.Abs(e1 - e2) < 0.01f && e3 > 95 && e3 < 100, "Ease " + e1 + " " + e2 + " " + e3);
 
             Console.WriteLine("== Shift 를 잘못 누른 경우 ==");
             Decide(d, "QLdir", false, ConvertKind.ToHangul, "삐약");    // L 에 Shift: ㅣ 는 그대로

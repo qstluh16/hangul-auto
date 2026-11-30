@@ -144,6 +144,9 @@ namespace HanEngAuto
             Check(Hangul.ToKeys("Rock") == "rock", "ToKeys Rock -> " + Hangul.ToKeys("Rock"));
             Check(Hangul.FromKeys("dkssud") == "안녕", "FromKeys dkssud -> " + Hangul.FromKeys("dkssud"));
             // 입력 위치 표시가 끌려가듯 따라가기: 0초면 그대로, 한 번에 넘어가지 않음, 0.15초면 95% 넘게 도착, 프레임 간격과 무관
+            Check(ForceWord.Target("dot") == "앳" && ForceWord.Target("Dot") == "앳", "항상 바꿀: dot 을 적으면 앳으로 바뀜");
+            Check(ForceWord.Target("go") == "해" && ForceWord.Target("앳") == "dot", "항상 바꿀: go→해, 앳→dot");
+            Check(ForceWord.Target("") == "" && ForceWord.Target("a1") == "", "항상 바꿀: 빈칸·숫자는 거절");
             Check(CaretMath.Refine(new Rectangle(488, 154, 1, 28), new Rectangle(489, 152, 1, 30)).X == 489, "Refine: 엇갈리면 큰 쪽 (UIA)");
             Check(CaretMath.Refine(new Rectangle(4653, 848, 1, 20), new Rectangle(4652, 847, 1, 21)).X == 4653, "Refine: 엇갈리면 큰 쪽 (MSAA)");
             Check(CaretMath.Refine(new Rectangle(488, 154, 1, 28), new Rectangle(600, 152, 1, 30)).X == 488, "Refine: 먼 UIA 값은 무시");

@@ -16,16 +16,16 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("한영 자동 전환")]
 [assembly: AssemblyProduct("한영 자동 전환")]
 [assembly: AssemblyDescription("한/영 모드를 잘못 두고 친 단어를 자동으로 고쳐 주는 입력 보조 프로그램")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
-[assembly: AssemblyInformationalVersion("1.0.0")]
+[assembly: AssemblyVersion("1.0.1.0")]
+[assembly: AssemblyFileVersion("1.0.1.0")]
+[assembly: AssemblyInformationalVersion("1.0.1")]
 
 namespace HanEngAuto
 {
     static class AppInfo
     {
         public const string Name = "한영 자동 전환";
-        public const string Version = "1.0.0";
+        public const string Version = "1.0.1";
         public const string Title = Name + " v" + Version;
     }
 

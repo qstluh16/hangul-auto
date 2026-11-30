@@ -58,6 +58,23 @@ namespace HanEngAuto
     }
 
     /// <summary>두벌식 자판 오토마타 (MS 한글 IME 동작에 맞춤)</summary>
+    /// <summary>'항상 바꿀 단어'에 사용자가 적는 것은 '치는 모습', 저장은 예전처럼 '바뀐 뒤 모습'</summary>
+    public static class ForceWord
+    {
+        /// <summary>치는 모습 → 바뀐 뒤 모습 (dot → 앳, 해 → go). 바꿀 수 없으면 ""</summary>
+        public static string Target(string typed)
+        {
+            string t = (typed ?? "").Trim();
+            if (t.Length == 0) return "";
+            foreach (char c in t)
+                if ((c >= 0xAC00 && c <= 0xD7A3) || (c >= 0x3131 && c <= 0x318E)) return Hangul.ToKeys(t).ToLowerInvariant();
+            string keys = t.ToLowerInvariant();
+            foreach (char c in keys) if (c < 'a' || c > 'z') return "";
+            string h = Hangul.FromKeys(keys);
+            return Hangul.ToKeys(h).ToLowerInvariant() == keys ? h : "";
+        }
+    }
+
     public static class Hangul
     {
         const string Keys = "qwertyuiopasdfghjklzxcvbnm";

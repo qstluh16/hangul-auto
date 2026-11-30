@@ -1,4 +1,4 @@
-﻿// 설정 창 UI
+// 설정 창 UI
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -567,7 +567,7 @@ namespace HanEngAuto
             // 항상 바꿀 단어
             int y = half + 8;
             Lbl(p, "항상 바꿀 단어", fBold, Text1, 18, y, W - 36, 22);
-            Lbl(p, "원래는 안 바뀌던 단어를 바뀌게 합니다. 바뀐 뒤의 모습으로 적으세요. 'dot → 앳' 은 dot 을 넣었다는 뜻으로, 한글 상태에서 앳을 치면 dot 이 됩니다.",
+            Lbl(p, "원래는 안 바뀌던 단어를 바뀌게 합니다. 치는 모습 그대로 적으세요. dot 을 넣으면 목록에 'dot → 앳' 으로 보이고, 영문 상태에서 dot 을 치면 앳으로 바뀝니다.",
                 fSmall, Text2, 18, y + 22, W - 36, 34);
             lstForce = new ListBox { Location = new Point(16, y + 58), Size = new Size(W - 32, (H - PageTop) - (y + 58) - 46), BorderStyle = BorderStyle.FixedSingle, IntegralHeight = false };
             ArrowList(lstForce, false);
@@ -665,8 +665,8 @@ namespace HanEngAuto
 
         void AddForceFromBox()
         {
-            string w = txtForce.Text.Trim();
-            if (ForceStore.Keys(w).Length == 0) { MessageBox.Show(this, "바뀐 뒤의 모습(한글 또는 영문)으로 입력해 주세요.", AppInfo.Name); return; }
+            string w = ForceWord.Target(txtForce.Text);   // 적은 것은 치는 모습, 저장은 바뀐 뒤 모습
+            if (w.Length == 0) { MessageBox.Show(this, "치는 모습 그대로(영문 또는 한글) 입력해 주세요.", AppInfo.Name); return; }
             app.AddForce(w);
             txtForce.Clear();
             RefreshAll();
@@ -877,7 +877,7 @@ namespace HanEngAuto
                 foreach (string w in forceItems)
                 {
                     string keys = ForceStore.Keys(w);
-                    lstForce.Items.Add(w + "\t" + (ForceStore.IsHangulTarget(w) ? keys : Hangul.FromKeys(keys)));
+                    lstForce.Items.Add((ForceStore.IsHangulTarget(w) ? keys : Hangul.FromKeys(keys)) + "\t" + w);   // 치는 모습 → 바뀐 뒤 모습
                 }
                 lstForce.EndUpdate();
             }

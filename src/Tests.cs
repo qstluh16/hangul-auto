@@ -144,6 +144,9 @@ namespace HanEngAuto
             Check(Hangul.ToKeys("Rock") == "rock", "ToKeys Rock -> " + Hangul.ToKeys("Rock"));
             Check(Hangul.FromKeys("dkssud") == "안녕", "FromKeys dkssud -> " + Hangul.FromKeys("dkssud"));
             // 입력 위치 표시가 끌려가듯 따라가기: 0초면 그대로, 한 번에 넘어가지 않음, 0.15초면 95% 넘게 도착, 프레임 간격과 무관
+            Check(!ModeRule.ShouldLearn(0, false, false, 1), "한/영 유지: 버튼에 머물기만 하면 '영'을 기억하지 않음");
+            Check(ModeRule.ShouldLearn(0, true, false, 1) && ModeRule.ShouldLearn(0, false, true, 1), "한/영 유지: 글자를 치거나 한/영을 바꾸면 기억");
+            Check(ModeRule.ShouldLearn(1, false, false, -1) && !ModeRule.ShouldLearn(-1, true, true, 1), "한/영 유지: 처음엔 그냥 기억, 모르는 상태는 안 기억");
             Check(ForceWord.Target("dot") == "앳" && ForceWord.Target("Dot") == "앳", "항상 바꿀: dot 을 적으면 앳으로 바뀜");
             Check(ForceWord.Target("go") == "해" && ForceWord.Target("앳") == "dot", "항상 바꿀: go→해, 앳→dot");
             Check(ForceWord.Target("") == "" && ForceWord.Target("a1") == "", "항상 바꿀: 빈칸·숫자는 거절");

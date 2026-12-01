@@ -1,4 +1,4 @@
-﻿// 한/영 자동 전환 - 트레이 앱, 설정, 키보드 후킹, IME 제어
+// 한/영 자동 전환 - 트레이 앱, 설정, 키보드 후킹, IME 제어
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -16,16 +16,16 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("한영 자동 전환")]
 [assembly: AssemblyProduct("한영 자동 전환")]
 [assembly: AssemblyDescription("한/영 모드를 잘못 두고 친 단어를 자동으로 고쳐 주는 입력 보조 프로그램")]
-[assembly: AssemblyVersion("1.0.1.0")]
-[assembly: AssemblyFileVersion("1.0.1.0")]
-[assembly: AssemblyInformationalVersion("1.0.1")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyInformationalVersion("1.1.0")]
 
 namespace HanEngAuto
 {
     static class AppInfo
     {
         public const string Name = "한영 자동 전환";
-        public const string Version = "1.0.1";
+        public const string Version = "1.1.0";
         public const string Title = Name + " v" + Version;
     }
 
@@ -34,15 +34,31 @@ namespace HanEngAuto
         [STAThread]
         static void Main(string[] args)
         {
-            bool created;
-            using (var mutex = new Mutex(true, "HanEngAuto_SingleInstance", out created))
+            bool tray = Array.Exists(args, a => a.Equals("/tray", StringComparison.OrdinalIgnoreCase));
+            bool restart = Array.Exists(args, a => a.Equals("/restart", StringComparison.OrdinalIgnoreCase));
+            // '관리자 권한으로 실행'이 켜져 있으면 관리자 권한으로 다시 띄우고 이 실행은 끝냄 (Windows 확인 창에서 '아니요'면 일반 권한으로 계속)
+            var boot = new Settings(); boot.Load();
+            if (boot.RunAsAdmin && !Elevation.IsAdmin && Elevation.Relaunch(string.Join(" ", args))) return;
+            if (Elevation.IsAdmin) Native.ChangeWindowMessageFilter(Native.ShowMeMessage, 1 /*MSGFLT_ADD*/);   // 일반 권한으로 다시 실행한 쪽이 '창 띄워 줘'를 보낼 수 있게
+
+            Mutex mutex;
+            bool owned;
+            try
             {
-                if (!created)
-                {
-                    // 이미 실행 중이면 기존 창을 띄워 달라고 알림
-                    Native.PostMessage((IntPtr)0xFFFF, Native.ShowMeMessage, IntPtr.Zero, IntPtr.Zero);
-                    return;
-                }
+                mutex = new Mutex(false, "HanEngAuto_SingleInstance");
+                try { owned = mutex.WaitOne(restart ? 8000 : 0); }   // 다시 시작: 앞 실행이 끝날 때까지 잠깐 기다림
+                catch (AbandonedMutexException) { owned = true; }
+            }
+            catch (UnauthorizedAccessException) { mutex = null; owned = false; }   // 관리자 권한으로 실행 중인 것이 이미 있음
+            if (!owned)
+            {
+                // 이미 실행 중이면 기존 창을 띄워 달라고 알림 (로그인 때 자동 실행이면 조용히 끝냄)
+                if (!tray) Native.PostMessage((IntPtr)0xFFFF, Native.ShowMeMessage, IntPtr.Zero, IntPtr.Zero);
+                if (mutex != null) mutex.Dispose();
+                return;
+            }
+            using (mutex)
+            {
 
                 // 이전 실행이 비정상 종료돼 커서가 숨겨진 채라면 되살림
                 CursorHider.Restore();
@@ -54,10 +70,26 @@ namespace HanEngAuto
 
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                bool tray = Array.Exists(args, a => a.Equals("/tray", StringComparison.OrdinalIgnoreCase));
                 try { Application.Run(new TrayApp(!tray)); }
-                finally { CursorHider.Restore(); }
+                finally { CursorHider.Restore(); mutex.ReleaseMutex(); }
             }
+        }
+    }
+
+    static class Elevation
+    {
+        public static readonly bool IsAdmin = new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent())
+            .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+
+        /// <summary>이 exe 를 관리자 권한으로 실행. Windows 확인 창에서 '아니요'를 누르면 false</summary>
+        public static bool Relaunch(string args)
+        {
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Application.ExecutablePath, args) { UseShellExecute = true, Verb = "runas" });
+                return true;
+            }
+            catch (System.ComponentModel.Win32Exception) { return false; }
         }
     }
 
@@ -103,6 +135,8 @@ namespace HanEngAuto
         public int HideIdleSec = 3;
         public bool HideTyping = false;     // 키보드 입력 시 커서 숨기기
         public bool KeepMode = false;       // 창/입력칸을 옮겨도 한/영 상태 유지
+        public bool RunAsAdmin = false;     // 관리자 권한으로 실행 (관리자 권한 창에서도 동작)
+        public bool CloseToTray = true;     // 설정 창을 닫아도 트레이에서 계속 실행 (끄면 창을 닫을 때 종료)
         public readonly HashSet<string> Games = new HashSet<string>();
 
         public void Load()
@@ -150,6 +184,8 @@ namespace HanEngAuto
                         case "hideidlesec": HideIdleSec = Math.Max(1, Math.Min(60, n)); break;
                         case "hidetyping": HideTyping = b; break;
                         case "keepmode": KeepMode = b; break;
+                        case "runasadmin": RunAsAdmin = b; break;
+                        case "closetotray": CloseToTray = b; break;
                         case "games":
                             Games.Clear();
                             foreach (string g in v.Split(';')) { string nm = Guard.Normalize(g); if (nm.Length > 0) Games.Add(nm); }
@@ -191,6 +227,8 @@ namespace HanEngAuto
                 sb.Append("hideidlesec=").Append(HideIdleSec).Append("\r\n");
                 sb.Append("hidetyping=").Append(B(HideTyping)).Append("\r\n");
                 sb.Append("keepmode=").Append(B(KeepMode)).Append("\r\n");
+                sb.Append("runasadmin=").Append(B(RunAsAdmin)).Append("\r\n");
+                sb.Append("closetotray=").Append(B(CloseToTray)).Append("\r\n");
                 sb.Append("games=").Append(string.Join(";", Games)).Append("\r\n");
                 File.WriteAllText(Paths.Settings, sb.ToString(), Encoding.UTF8);
             }
@@ -1041,7 +1079,13 @@ namespace HanEngAuto
                 using (Dpi.PerMonitor())
                 {
                     MainForm f = new MainForm(this, page, center, topLeft);
-                    f.FormClosed += delegate { if (form == f) form = null; invoker.BeginInvoke((MethodInvoker)TrimMemory); };   // 닫으면 창을 완전히 해제
+                    f.FormClosed += delegate
+                    {
+                        if (form != f) return;   // 배율이 다른 모니터로 옮겨 다시 만든 경우
+                        form = null;
+                        if (!S.CloseToTray && !exiting) { ExitThread(); return; }   // '창을 닫아도 트레이에서 계속 실행'을 끄면 종료
+                        invoker.BeginInvoke((MethodInvoker)TrimMemory);   // 닫으면 창을 완전히 해제
+                    };
                     form = f;
                     form.Show();
                 }
@@ -1133,11 +1177,44 @@ namespace HanEngAuto
                 using (var k = Registry.CurrentUser.OpenSubKey(RunKey))
                     v = k == null ? null : k.GetValue(AppName) as string;
                 if (v == null) return;   // 꺼져 있음
-                if (v.IndexOf(Application.ExecutablePath, StringComparison.OrdinalIgnoreCase) < 0)   // 경로만 고침 (Windows 에서 꺼 둔 상태는 그대로)
+                string want = StartupCommand();   // 경로만 고침 (Windows 에서 꺼 둔 상태는 그대로)
+                if (!string.Equals(v, want, StringComparison.OrdinalIgnoreCase))
                     using (var k = Registry.CurrentUser.CreateSubKey(RunKey))
-                        k.SetValue(AppName, "\"" + Application.ExecutablePath + "\" /tray");
+                        k.SetValue(AppName, want);
             }
             catch (Exception ex) { Paths.Write("startup path: " + ex.Message); }
+        }
+
+        /// <summary>
+        /// 로그인 때 Windows 가 실행할 명령: %LOCALAPPDATA%\HanEngAuto 의 고정 사본 (사운드 밸런서와 같은 방식). 실행할 때마다 사본을 새로 고침.
+        /// 예전엔 받은 exe 경로를 그대로 등록해서, 새 버전으로 바꾸며 옛 파일을 지우면 다음 로그인 때 실행이 안 됐음
+        /// (실측: 11-25~11-30 로그인마다 이미 없는 'v2.3.0.exe' 를 실행하려 함).
+        /// </summary>
+        static string StartupCommand()
+        {
+            string exe = Application.ExecutablePath;
+            string home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HanEngAuto");
+            string stable = Path.Combine(home, "HanEngAuto.exe");
+            try
+            {
+                if (!string.Equals(Path.GetFullPath(exe), Path.GetFullPath(stable), StringComparison.OrdinalIgnoreCase))
+                {
+                    Directory.CreateDirectory(home);
+                    var src = new FileInfo(exe);
+                    var cur = new FileInfo(stable);
+                    if (!cur.Exists || cur.Length != src.Length || cur.LastWriteTimeUtc != src.LastWriteTimeUtc)
+                    {
+                        string tmp = stable + ".tmp";
+                        File.Copy(exe, tmp, true);
+                        File.SetLastWriteTimeUtc(tmp, src.LastWriteTimeUtc);
+                        if (cur.Exists) File.Delete(stable);
+                        File.Move(tmp, stable);
+                    }
+                    exe = stable;
+                }
+            }
+            catch (Exception ex) { Paths.Write("startup copy: " + ex.Message); }   // 사본이 실행 중이거나 못 쓰면 이 exe 를 그대로 등록
+            return "\"" + exe + "\" /tray";
         }
 
         /// <summary>
@@ -1173,7 +1250,7 @@ namespace HanEngAuto
         {
             using (var k = Registry.CurrentUser.CreateSubKey(RunKey))
             {
-                if (on) k.SetValue(AppName, "\"" + Application.ExecutablePath + "\" /tray");
+                if (on) k.SetValue(AppName, StartupCommand());
                 else k.DeleteValue(AppName, false);
             }
             using (var k = Registry.CurrentUser.CreateSubKey(ApprovedKey))
@@ -1183,8 +1260,19 @@ namespace HanEngAuto
             }
         }
 
+        bool exiting;
+
+        /// <summary>관리자 권한으로 다시 시작 (Windows 확인 창에서 '아니요'면 false, 그대로 계속 실행)</summary>
+        public bool RestartElevated()
+        {
+            if (!Elevation.Relaunch("/restart")) return false;
+            ExitThread();
+            return true;
+        }
+
         protected override void ExitThreadCore()
         {
+            exiting = true;
             timer.Stop();
             caretTimer.Stop();
             laterTimer.Stop();
@@ -2004,6 +2092,7 @@ namespace HanEngAuto
                 lastFocus = focus;
                 clickPending = false;
                 hangulKeyPressed = false;
+                letterTyped = false;
                 return mode;
             }
             DateTime now = DateTime.Now;
@@ -2021,10 +2110,14 @@ namespace HanEngAuto
             lastFocus = focus;
             clickPending = false;
             hangulKeyPressed = false;
-            if (mode >= 0) lastMode = mode;
+            // 실제로 글자를 쳤거나 한/영을 바꾼 곳에서만 '마지막으로 쓰던 상태'로 기억. 버튼·목록·웹 페이지 빈 곳은 늘 '영'으로 읽혀서
+            // 거기 1.5초 넘게 머물면 '영'을 기억했다가 원래 한글이던 입력칸으로 돌아갈 때 영어로 바꿔 버렸음 (실측: 버튼 6초 → 입력칸이 영)
+            if (ModeRule.ShouldLearn(mode, letterTyped, userToggled, lastMode)) lastMode = mode;
+            letterTyped = false;
             return mode;
         }
 
+        bool letterTyped;    // 지난 확인 이후 이 입력칸에서 글자 키를 쳤음
         bool keepInjected;   // 한/영 맞추기를 메시지로 못 해서 한/영 키를 보냈음 (비동기)
         DateTime settleUntil;  // 창을 옮긴 뒤 한/영을 계속 지켜보는 시간
 
@@ -2258,6 +2351,7 @@ namespace HanEngAuto
                 if (capsOn && !shift) capsActiveAt = DateTime.Now;   // 대문자를 치는 중이면 Caps Lock 자동 끄기 시간을 늦춤
                 if (wordMode == 1 && composeClosed) { segs.Add(buffer.Count); composeClosed = false; }   // 확정된 글자 뒤의 새 글자
                 buffer.Add(new Stroke((char)('a' + vk - 0x41), shift, capsOn));
+                letterTyped = true;
                 if (buffer.Count > 100) dirty = true;
                 last = null;
                 UpdatePreview();
@@ -2723,6 +2817,7 @@ namespace HanEngAuto
         public delegate IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam);
 
         public static readonly int ShowMeMessage = RegisterWindowMessage("HanEngAuto_ShowWindow");
+        [DllImport("user32.dll")] public static extern bool ChangeWindowMessageFilter(int msg, int flag);
 
         [StructLayout(LayoutKind.Sequential)]
         public struct KBDLLHOOKSTRUCT { public uint vkCode, scanCode, flags, time; public IntPtr dwExtraInfo; }

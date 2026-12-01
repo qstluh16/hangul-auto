@@ -361,6 +361,15 @@ namespace HanEngAuto
         {
             return keep && (moved || settling) && !userToggled && lastMode >= 0 && mode >= 0 && mode != lastMode;
         }
+
+        /// <summary>
+        /// 지금 상태를 '마지막으로 쓰던 한/영'으로 기억할지: 글자를 쳤거나 한/영을 바꾼 곳에서만 (처음 한 번은 그냥).
+        /// 버튼·목록처럼 한/영 입력이 꺼진 곳은 늘 '영'으로 읽혀서, 거기 머물기만 해도 '영'을 기억하면 안 됨.
+        /// </summary>
+        public static bool ShouldLearn(int mode, bool typed, bool userToggled, int lastMode)
+        {
+            return mode >= 0 && (typed || userToggled || lastMode < 0);
+        }
     }
 
     public enum ConvertKind { None, ToHangul, ToEnglish }

@@ -99,7 +99,7 @@ namespace HanEngAuto
         }
 
         Panel header;
-        Toggle tMaster, tConvert, tPunct, tTail, tNotify, tCaps, tKeep, tStartup, tLearn, tHideIdle, tHideTyping, tAc, tFs, tRecheck, tPreview, tCapsTimer, tCapsHangul, tWinGames;
+        Toggle tMaster, tConvert, tPunct, tTail, tNotify, tCaps, tKeep, tStartup, tAdmin, tCloseTray, tLearn, tHideIdle, tHideTyping, tAc, tFs, tRecheck, tPreview, tCapsTimer, tCapsHangul, tWinGames;
         ComboBox cbLevel, cbImeGuard, cbCaretMark;
         Label lblDiag;
         TextBox txtForce;
@@ -234,6 +234,8 @@ namespace HanEngAuto
             UpdateCapsEnabled();
             tKeep.Set(s.KeepMode);
             tStartup.Set(TrayApp.IsStartup());
+            tAdmin.Set(s.RunAsAdmin);
+            tCloseTray.Set(s.CloseToTray);
             kcUndo.Key = s.UndoHotkey;
             kcConvert.Key = s.ConvertHotkey;
             kcSel.Key = s.SelHotkey;
@@ -430,8 +432,10 @@ namespace HanEngAuto
         Panel BuildConvertPage()
         {
             Panel p = NewPage();
+            p.AutoScroll = true;   // 줄이 창 높이를 넘어서 이 탭만 스크롤 (창을 키우면 작은 화면에서 넘침)
             const int RH = 66;
-            Panel card = Card(p, 16, RH * 8);
+            Panel card = Card(p, 16, RH * 10);
+            card.Width -= 18;   // 세로 스크롤 막대 자리 (가로 스크롤 막대가 생기지 않게)
             tConvert = Row(card, 0, RH, "자동 한/영 변환", "dkssud → 안녕, ㅗ디ㅣㅐ → hello 처럼 모드를 잘못 두고 친 단어를 고칩니다.", NewToggle(), false);
             cbLevel = NewCombo(new[] { "신중", "보통", "적극" });
             Row(card, RH, RH, "판단 민감도", "신중: 확실할 때만 · 보통: 기본 · 적극: 애매해도 바꿈 (잘못 바뀌는 일이 늘 수 있음)", cbLevel, false);
@@ -441,7 +445,9 @@ namespace HanEngAuto
             tKeep = Row(card, RH * 5, RH, "입력칸을 옮겨도 한/영 유지", "다른 입력칸을 클릭해도 마지막에 쓰던 한/영 상태로 맞춥니다.", NewToggle(), false);
             cbImeGuard = NewCombo(new[] { "끄기", "알려 주기", "자동으로 되돌리기" });
             Row(card, RH * 6, RH, "한국어 입력기 지키기", "Windows 가 영어(미국) 자판 등으로 바꿔 버렸을 때 알려 주거나 한국어로 되돌립니다.", cbImeGuard, false);
-            tStartup = Row(card, RH * 7, RH, "Windows 시작 시 실행", "로그인하면 트레이에서 조용히 시작합니다.", NewToggle(), true);
+            tStartup = Row(card, RH * 7, RH, "Windows 시작 시 실행", "로그인하면 트레이에서 조용히 시작합니다.", NewToggle(), false);
+            tAdmin = Row(card, RH * 8, RH, "관리자 권한으로 실행", "관리자 권한으로 실행된 프로그램 창에서도 동작합니다. 실행할 때마다 Windows 확인 창이 뜹니다.", NewToggle(), false);
+            tCloseTray = Row(card, RH * 9, RH, "창을 닫아도 트레이에서 계속 실행", "끄면 이 설정 창을 닫을 때 프로그램도 완전히 종료됩니다.", NewToggle(), true);
 
             tConvert.CheckedChanged += delegate { app.S.AutoConvert = tConvert.Checked; Save(); };
             cbLevel.SelectedIndexChanged += delegate { app.S.Level = cbLevel.SelectedIndex; app.Detector.Level = app.S.Level; Save(); };
@@ -453,7 +459,22 @@ namespace HanEngAuto
             // 레지스트리 쓰기라 빠르지만 창·키보드 처리가 멈추지 않게 백그라운드에서
             tStartup.CheckedChanged += delegate { if (!loading) { bool on = tStartup.Checked; System.Threading.ThreadPool.QueueUserWorkItem(delegate { try { TrayApp.SetStartup(on); } catch (Exception ex) { Paths.Write("startup: " + ex.Message); } }); } };
 
-            Lbl(p, "각 설정이 하는 일은 위쪽 '사용 설명서'에 자세히 나와 있습니다.", fSmall, Text2, 18, 16 + RH * 8 + 12, W - 36, 20);
+            tCloseTray.CheckedChanged += delegate { app.S.CloseToTray = tCloseTray.Checked; Save(); };
+            tAdmin.CheckedChanged += delegate
+            {
+                if (loading) return;
+                app.S.RunAsAdmin = tAdmin.Checked; Save();
+                if (tAdmin.Checked && !Elevation.IsAdmin)
+                {
+                    if (MessageBox.Show(this, "지금 관리자 권한으로 다시 시작할까요?\n(Windows 확인 창이 뜹니다. '아니요'를 누르면 다음 실행부터 적용됩니다.)", AppInfo.Name, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes
+                        && !app.RestartElevated())
+                        MessageBox.Show(this, "Windows 확인 창에서 취소되어 지금은 일반 권한으로 계속 실행합니다.", AppInfo.Name);
+                }
+                else if (!tAdmin.Checked && Elevation.IsAdmin)
+                    MessageBox.Show(this, "다음에 실행할 때부터 일반 권한으로 실행됩니다.", AppInfo.Name);
+            };
+
+            Lbl(p, "각 설정이 하는 일은 위쪽 '사용 설명서'에 자세히 나와 있습니다.", fSmall, Text2, 18, 16 + RH * 10 + 12, W - 36, 20);
             return p;
         }
 

@@ -1,5 +1,6 @@
 // 단축키: 저장 형식, 이름 표시, "클릭한 뒤 키를 누르면 저장" 방식의 입력 컨트롤
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
@@ -42,6 +43,25 @@ namespace HanEngAuto
             if (vk == 0xA5 || vk == 0x15) return new HotKey(0x15, false, false, false);   // 오른쪽 Alt = 한/영 키로 통일
             return new HotKey(vk, m.Contains("c"), m.Contains("a"), m.Contains("s"));
         }
+
+        /// <summary>여러 단축키를 쉼표로 이어 저장 (한 기능에 여러 키)</summary>
+        public static string Join(List<HotKey> keys)
+        {
+            return string.Join(",", keys.ConvertAll(k => k.Serialize()).ToArray());
+        }
+
+        public static List<HotKey> ParseList(string s)
+        {
+            var list = new List<HotKey>();
+            foreach (string part in (s ?? "").Split(','))
+            {
+                HotKey k = Parse(part.Trim());
+                if (!k.IsNone && !list.Exists(o => o.Same(k))) list.Add(k);
+            }
+            return list;
+        }
+
+        public static List<HotKey> Of(params HotKey[] keys) { return new List<HotKey>(keys); }
 
         public override string ToString()
         {
@@ -120,7 +140,8 @@ namespace HanEngAuto
         HotKey key;
         bool capturing, otherPressed;
         int pendingMod;
-        public Func<HotKey, string> Validate;   // 문제가 있으면 안내 문구, 없으면 null
+        public Func<HotKey, string> Validate;
+        public string EmptyText = "클릭해서 지정";   // 키가 없을 때 보이는 글자 (목록의 '+ 추가' 칸)   // 문제가 있으면 안내 문구, 없으면 null
         public event EventHandler KeyChanged;
 
         public KeyCapture()
@@ -238,10 +259,86 @@ namespace HanEngAuto
                 using (var b = new SolidBrush(fill)) g.FillPath(b, path);
                 using (var p = new Pen(border, capturing ? 2f : 1f)) g.DrawPath(p, path);
             }
-            string text = capturing ? "키를 누르세요 (Esc 취소)" : key.IsNone ? "클릭해서 지정" : key.ToString();
+            string text = capturing ? "키를 누르세요 (Esc 취소)" : key.IsNone ? EmptyText : key.ToString();
             Color fg = capturing ? Art.Blue : key.IsNone ? Color.FromArgb(148, 163, 184) : Color.FromArgb(17, 24, 39);
             TextRenderer.DrawText(g, text, Font, ClientRectangle, fg,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+        }
+    }
+
+    /// <summary>
+    /// 한 기능의 단축키 목록: 등록된 키마다 [키 ✕] 칸, 맨 끝에 [+ 추가] 칸. 키 칸을 클릭하면 다른 키로 바꾸기, ✕ 는 지우기.
+    /// </summary>
+    sealed class KeyList : FlowLayoutPanel
+    {
+        List<HotKey> keys = new List<HotKey>();
+        public Func<HotKey, string> Validate;
+        public event EventHandler Changed;
+        readonly Color back;
+
+        public KeyList(Font font, Color back, int width)
+        {
+            Font = font;
+            this.back = back;
+            BackColor = back;
+            Width = width;
+            AutoSize = true;
+            AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            MaximumSize = new Size(width, 0);
+            WrapContents = true;
+            Margin = Padding.Empty;
+            Rebuild();
+        }
+
+        public List<HotKey> Keys
+        {
+            get { return new List<HotKey>(keys); }
+            set { keys = new List<HotKey>(value); Rebuild(); }
+        }
+
+        int Measure(string text) { return TextRenderer.MeasureText(text, Font).Width + 26; }
+
+        void Rebuild()
+        {
+            SuspendLayout();
+            while (Controls.Count > 0) { Control c = Controls[0]; Controls.RemoveAt(0); c.Dispose(); }
+            int h = Font.Height + 14;
+            for (int i = 0; i < keys.Count; i++)
+            {
+                int idx = i;
+                var chip = new Panel { BackColor = back, Margin = new Padding(0, 0, 8, 6) };
+                var kc = new KeyCapture { Font = Font, Key = keys[i], Height = h, Width = Math.Max(h * 2, Measure(keys[i].ToString())) };
+                kc.Validate = hk => Check(hk, idx);
+                kc.KeyChanged += delegate { keys[idx] = kc.Key; Fire(); };
+                var del = new Button { Text = "✕", FlatStyle = FlatStyle.Flat, Width = h, Height = h, Left = kc.Width + 2, BackColor = back, ForeColor = Color.FromArgb(100, 116, 139), Cursor = Cursors.Hand, TabStop = false };
+                del.FlatAppearance.BorderSize = 0;
+                del.Click += delegate { keys.RemoveAt(idx); Fire(); };
+                new ToolTip().SetToolTip(del, "이 단축키 지우기");
+                chip.Size = new Size(kc.Width + 2 + h, h);
+                chip.Controls.Add(kc);
+                chip.Controls.Add(del);
+                Controls.Add(chip);
+            }
+            var add = new KeyCapture { Font = Font, EmptyText = "+ 추가", Height = h, Margin = new Padding(0, 0, 0, 6) };
+            add.Width = Math.Max(Measure("키를 누르세요 (Esc 취소)"), h * 3);
+            add.Validate = hk => Check(hk, -1);
+            add.KeyChanged += delegate { keys.Add(add.Key); Fire(); };
+            Controls.Add(add);
+            ResumeLayout();
+        }
+
+        /// <param name="index">바꾸는 칸 번호, 새로 추가하면 -1</param>
+        string Check(HotKey hk, int index)
+        {
+            for (int i = 0; i < keys.Count; i++)
+                if (i != index && keys[i].Same(hk)) return "이미 등록된 키입니다.";
+            return Validate != null ? Validate(hk) : null;
+        }
+
+        void Fire()
+        {
+            // 키 칸의 이벤트 안에서 그 칸을 지우면 안 되므로 다음 차례에 다시 그림
+            BeginInvoke((MethodInvoker)delegate { Rebuild(); if (Changed != null) Changed(this, EventArgs.Empty); });
         }
     }
 }

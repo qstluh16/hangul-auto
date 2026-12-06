@@ -16,16 +16,16 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("한영 자동 전환")]
 [assembly: AssemblyProduct("한영 자동 전환")]
 [assembly: AssemblyDescription("한/영 모드를 잘못 두고 친 단어를 자동으로 고쳐 주는 입력 보조 프로그램")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
-[assembly: AssemblyInformationalVersion("1.1.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyInformationalVersion("1.2.0")]
 
 namespace HanEngAuto
 {
     static class AppInfo
     {
         public const string Name = "한영 자동 전환";
-        public const string Version = "1.1.0";
+        public const string Version = "1.2.0";
         public const string Title = Name + " v" + Version;
     }
 
@@ -118,17 +118,28 @@ namespace HanEngAuto
         public bool CapsTimer = true;       // Caps Lock 자동 끄기 중: 정한 시간이 지나면 끄기
         public bool CapsHangul = true;      // Caps Lock 자동 끄기 중: 한글 상태에서 글자를 치면 바로 끄기
         public bool WinGames = true;        // 자동 일시 정지: 윈도우가 게임으로 아는 프로그램이 앞에 있으면 멈추기
-        public bool PunctTrigger = true;    // . , ? ! ; : Tab 에서도 변환
         public bool TailIgnore = true;      // 끝에 붙은 숫자/기호는 빼고 판단
         public bool Notify = false;         // 변환 알림
-        public HotKey UndoHotkey = HotKey.Backspace;   // 변환 직후 누르면 되돌리기
-        public HotKey ConvertHotkey = HotKey.None;     // 판단 없이 지금 바로 변환
-        public HotKey SelHotkey = HotKey.None;         // 선택한 글 통째로 변환
+        // 단축키: 기능마다 여러 개 (Ctrl/Alt/Shift 조합 가능)
+        public List<HotKey> UndoKeys = HotKey.Of(HotKey.Backspace);   // 변환 직후 누르면 되돌리기
+        public List<HotKey> ConvertKeys = new List<HotKey>();         // 판단 없이 지금 바로 변환
+        public List<HotKey> SelKeys = new List<HotKey>();             // 선택한 글 통째로 변환
+        public List<HotKey> TriggerKeys = HotKey.Of(new HotKey(0x20, false, false, false), new HotKey(0x0D, false, false, false));   // 자동 변환 키 (Space, Enter)
+        public List<HotKey> CancelKeys = HotKey.Of(new HotKey(0x1B, false, false, false));   // 지금 치는 단어는 자동 변환 안 함 (Esc)
+        public List<HotKey> PunctKeys = DefaultPunctKeys();          // 문장부호·Tab 에서도 변환 (비우면 끔)
+
+        public static List<HotKey> DefaultPunctKeys()
+        {
+            return HotKey.Of(new HotKey(0xBE, false, false, false), new HotKey(0xBC, false, false, false), new HotKey(0xBF, false, false, true),   // . , ?
+                             new HotKey(0x31, false, false, true), new HotKey(0xBA, false, false, false), new HotKey(0xBA, false, false, true),  // ! ; :
+                             new HotKey(0x30, false, false, true), new HotKey(0xDD, false, false, false), new HotKey(0xDD, false, false, true),  // ) ] }
+                             new HotKey(0x09, false, false, false));                                                                             // Tab
+        }
         public int Level = 1;               // 판단 민감도 0: 신중, 1: 보통, 2: 적극
         public bool Recheck = true;         // 앞 단어 다시 검사
         public bool Preview = true;         // 입력 중 미리보기
         public int ImeGuard = 1;            // 한국어 입력기 지키기 0: 끄기, 1: 알려 주기, 2: 자동으로 되돌리기
-        public int CaretMark = 0;           // 글자 입력 위치(캐럿) 아래 한/영 표시 0: 끄기, 1: 기본(가/A), 2: 간소화(색 점), 3: 맥 스타일(한/A 둥근 상자)
+        public int CaretMark = 0;           // 글자 입력 위치(캐럿) 아래 한/영 표시 0: 끄기, 1: 기본(한/A), 2: 간소화(색 점), 3: 맥 스타일(한/A 둥근 상자)
         public bool LearnUndo = false;      // 되돌린 단어 자동 예외 추가
         public int LearnCount = 3;          // 몇 번 되돌리면 영구 저장할지
         public bool HideIdle = false;       // 마우스를 멈추면 커서 숨기기
@@ -145,7 +156,8 @@ namespace HanEngAuto
             {
                 if (!File.Exists(Paths.Settings)) return;
                 string[] lines = File.ReadAllLines(Paths.Settings, Encoding.UTF8);
-                bool sawUndoHotkey = Array.Exists(lines, l => l.StartsWith("undohotkey="));
+                bool sawUndoHotkey = Array.Exists(lines, l => l.StartsWith("undohotkey=") || l.StartsWith("undokeys="));
+                bool sawPunctKeys = Array.Exists(lines, l => l.StartsWith("punctkeys="));
                 foreach (string line in lines)
                 {
                     int eq = line.IndexOf('=');
@@ -164,15 +176,22 @@ namespace HanEngAuto
                         case "wingames": WinGames = b; break;
                         case "acguard": AcGuard = b; break;
                         case "fullscreenguard": FullscreenGuard = b; break;
-                        case "punct": PunctTrigger = b; break;
+                        case "punct": if (!b && !sawPunctKeys) PunctKeys.Clear(); break;   // v1.1 이하: 문장부호 변환 끔 → 목록 비움
                         case "tail": TailIgnore = b; break;
                         case "notify": Notify = b; break;
                         case "undokey":   // v1.4 이하 설정 → 새 단축키 형식으로 옮김
-                            if (!sawUndoHotkey) UndoHotkey = n == 2 ? new HotKey(0x08, true, false, false) : n == 0 ? HotKey.None : HotKey.Backspace;
+                            if (!sawUndoHotkey) UndoKeys = n == 2 ? HotKey.Of(new HotKey(0x08, true, false, false)) : n == 0 ? new List<HotKey>() : HotKey.Of(HotKey.Backspace);
                             break;
-                        case "undohotkey": UndoHotkey = HotKey.Parse(v); sawUndoHotkey = true; break;
-                        case "converthotkey": ConvertHotkey = HotKey.Parse(v); break;
-                        case "selhotkey": SelHotkey = HotKey.Parse(v); break;
+                        // v1.1 이하: 기능마다 키 하나 → 목록으로 옮김 (새 형식 줄이 있으면 그쪽이 뒤에서 덮어씀)
+                        case "undohotkey": UndoKeys = HotKey.ParseList(v); break;
+                        case "converthotkey": ConvertKeys = HotKey.ParseList(v); break;
+                        case "selhotkey": SelKeys = HotKey.ParseList(v); break;
+                        case "undokeys": UndoKeys = HotKey.ParseList(v); break;
+                        case "convertkeys": ConvertKeys = HotKey.ParseList(v); break;
+                        case "selkeys": SelKeys = HotKey.ParseList(v); break;
+                        case "triggerkeys": TriggerKeys = HotKey.ParseList(v); break;
+                        case "cancelkeys": CancelKeys = HotKey.ParseList(v); break;
+                        case "punctkeys": PunctKeys = HotKey.ParseList(v); break;
                         case "level": Level = Math.Max(0, Math.Min(2, n)); break;
                         case "recheck": Recheck = b; break;
                         case "preview": Preview = b; break;
@@ -210,12 +229,14 @@ namespace HanEngAuto
                 sb.Append("wingames=").Append(B(WinGames)).Append("\r\n");
                 sb.Append("acguard=").Append(B(AcGuard)).Append("\r\n");
                 sb.Append("fullscreenguard=").Append(B(FullscreenGuard)).Append("\r\n");
-                sb.Append("punct=").Append(B(PunctTrigger)).Append("\r\n");
                 sb.Append("tail=").Append(B(TailIgnore)).Append("\r\n");
                 sb.Append("notify=").Append(B(Notify)).Append("\r\n");
-                sb.Append("undohotkey=").Append(UndoHotkey.Serialize()).Append("\r\n");
-                sb.Append("converthotkey=").Append(ConvertHotkey.Serialize()).Append("\r\n");
-                sb.Append("selhotkey=").Append(SelHotkey.Serialize()).Append("\r\n");
+                sb.Append("undokeys=").Append(HotKey.Join(UndoKeys)).Append("\r\n");
+                sb.Append("convertkeys=").Append(HotKey.Join(ConvertKeys)).Append("\r\n");
+                sb.Append("selkeys=").Append(HotKey.Join(SelKeys)).Append("\r\n");
+                sb.Append("triggerkeys=").Append(HotKey.Join(TriggerKeys)).Append("\r\n");
+                sb.Append("cancelkeys=").Append(HotKey.Join(CancelKeys)).Append("\r\n");
+                sb.Append("punctkeys=").Append(HotKey.Join(PunctKeys)).Append("\r\n");
                 sb.Append("level=").Append(Level).Append("\r\n");
                 sb.Append("recheck=").Append(B(Recheck)).Append("\r\n");
                 sb.Append("preview=").Append(B(Preview)).Append("\r\n");
@@ -474,6 +495,21 @@ namespace HanEngAuto
             }
         }
 
+        /// <summary>iOS 앱 아이콘 같은 둥근 사각형 (모서리가 원호가 아니라 매끈하게 이어지는 초타원, n=5)</summary>
+        public static GraphicsPath Squircle(RectangleF r)
+        {
+            var pts = new PointF[96];
+            float a = r.Width / 2, b = r.Height / 2, cx = r.X + a, cy = r.Y + b;
+            for (int i = 0; i < pts.Length; i++)
+            {
+                double t = i * 2 * Math.PI / pts.Length, c = Math.Cos(t), s = Math.Sin(t);
+                pts[i] = new PointF(cx + (float)(a * Math.Sign(c) * Math.Pow(Math.Abs(c), 0.4)), cy + (float)(b * Math.Sign(s) * Math.Pow(Math.Abs(s), 0.4)));
+            }
+            var p = new GraphicsPath();
+            p.AddPolygon(pts);
+            return p;
+        }
+
         public static GraphicsPath RoundRect(RectangleF r, float radius)
         {
             var p = new GraphicsPath();
@@ -507,25 +543,24 @@ namespace HanEngAuto
         }
 
         /// <summary>상태 아이콘 (트레이, 설정 창 상단에 사용)</summary>
-        public static void StateIcon(Graphics g, RectangleF r, AppState state, bool onDark, string hangulGlyph = "가")
+        public static void StateIcon(Graphics g, RectangleF r, AppState state, bool onDark, string hangulGlyph = "한")
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             Color c = StateColor(state);
-            float rad = r.Width * 0.26f;
-
+            // 앱 아이콘과 같은 iOS 식 모양 (초타원 + 위가 밝은 그라데이션)
             if (onDark)
             {
-                // 진한 배경 위: 흰 사각형 + 색 글자
-                using (var path = RoundRect(r, rad)) g.FillPath(Brushes.White, path);
+                // 진한 배경 위: 흰 바탕 + 색 글자
+                using (var path = Squircle(r)) g.FillPath(Brushes.White, path);
             }
             else
             {
-                using (var path = RoundRect(r, rad))
-                using (var b = new LinearGradientBrush(r, ControlPaint.Light(c, 0.35f), c, 90f))
+                using (var path = Squircle(r))
+                using (var b = new LinearGradientBrush(r, ControlPaint.Light(c, 0.45f), ControlPaint.Dark(c, 0.05f), 90f))
                     g.FillPath(b, path);
-                using (var path = RoundRect(new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1), rad))
-                using (var pen = new Pen(Color.FromArgb(70, 0, 0, 0), Math.Max(1f, r.Width / 24f)))
+                using (var path = Squircle(new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1)))
+                using (var pen = new Pen(Color.FromArgb(60, 0, 0, 0), Math.Max(1f, r.Width / 24f)))
                     g.DrawPath(pen, path);
             }
 
@@ -1635,7 +1670,7 @@ namespace HanEngAuto
     }
 
     /// <summary>
-    /// 글자 입력 위치(캐럿) 바로 아래에 붙는 작은 한/영 표시. 기본: 가/A 아이콘, 간소화: 색 점 (한글 파랑, 영문 회색), 맥 스타일: 한/A 둥근 상자.
+    /// 글자 입력 위치(캐럿) 바로 아래에 붙는 작은 한/영 표시. 기본: 한/A 아이콘, 간소화: 색 점 (한글 파랑, 영문 회색), 맥 스타일: 한/A 둥근 상자.
     /// 클릭이 통과하고 포커스를 안 가져감. 0.03초마다 캐럿을 따라감.
     /// 캐럿 위치는 기본 캐럿 → 접근성 정보(MSAA/UIA) 순으로 찾고, 못 찾는 앱에서는 숨김.
     /// </summary>
@@ -1800,7 +1835,7 @@ namespace HanEngAuto
                     g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;   // 좌표 = 픽셀 경계 → 좌우 대칭 (기본값은 반 칸 어긋나서 측정상 0.5px 오른쪽으로 보였음)
                     if (pad == 1) g.TranslateTransform(0.5f, 0);
                     if (style == 3) DrawMac(g, w, h);
-                    else if (style == 1) Art.StateIcon(g, new RectangleF(0.5f, 0.5f, s - 1f, s - 1f), mode == 1 ? AppState.Hangul : AppState.English, false, "한");   // 입력 위치 표시는 '한' / 'A' (트레이 아이콘은 '가' 그대로)
+                    else if (style == 1) Art.StateIcon(g, new RectangleF(0.5f, 0.5f, s - 1f, s - 1f), mode == 1 ? AppState.Hangul : AppState.English, false);   // 트레이·설정 창과 같은 '한' / 'A'
                     else
                     {
                         // 딱딱한 흰 선 대신: 옅은 흰 테두리 위에 색 점을 얹고, 바깥쪽은 아주 옅은 그림자로 번지게 (밝은·어두운 배경 모두 자연스럽게)
@@ -2214,6 +2249,18 @@ namespace HanEngAuto
             return !hk.IsNone && !hk.IsModifierOnly && !hk.IsHangulKey && hk.Vk == vk && hk.Ctrl == ctrl && hk.Alt == alt && hk.Shift == shift;
         }
 
+        static bool Any(List<HotKey> keys, int vk, bool ctrl, bool alt, bool shift)
+        {
+            foreach (HotKey hk in keys) if (Matches(hk, vk, ctrl, alt, shift)) return true;
+            return false;
+        }
+
+        static bool TapAny(List<HotKey> keys, int vk)
+        {
+            foreach (HotKey hk in keys) if (TapMatches(hk, vk)) return true;
+            return false;
+        }
+
         bool CanUndo { get { return buffer.Count == 0 && tail.Length == 0 && last != null && last.Undoable; } }
 
         /// <param name="toggleIfEmpty">한/영 키로 부른 경우: 선택한 글이 없으면 원래대로 한/영만 전환</param>
@@ -2238,9 +2285,9 @@ namespace HanEngAuto
         /// </summary>
         bool RunTapHotkeys(int vk, Input prefix)
         {
-            bool undo = TapMatches(S.UndoHotkey, vk) && CanUndo;
-            bool conv = !undo && TapMatches(S.ConvertHotkey, vk) && ManualConvert(true);
-            bool sel = !undo && !conv && TapMatches(S.SelHotkey, vk);
+            bool undo = TapAny(S.UndoKeys, vk) && CanUndo;
+            bool conv = !undo && TapAny(S.ConvertKeys, vk) && ManualConvert(true);
+            bool sel = !undo && !conv && TapAny(S.SelKeys, vk);
             if (TestMode) Paths.Write("tap " + vk.ToString("X2") + " undo=" + undo + " conv=" + conv + " sel=" + sel + " buf=" + buffer.Count + " justSpaced=" + justSpaced + " hist=" + history.Count + " mode=" + Ime.GetMode() + " wordMode=" + wordMode);
             if (!undo && !conv && !sel) return false;
             if (prefix != null) prefix.Send();
@@ -2319,11 +2366,23 @@ namespace HanEngAuto
             // 사용자가 지정한 단축키
             if (!win)
             {
-                if (Matches(S.UndoHotkey, vk, ctrl, alt, shift) && CanUndo) { Undo(); return true; }
-                if (Matches(S.ConvertHotkey, vk, ctrl, alt, shift) && ManualConvert()) return true;
-                if (Matches(S.SelHotkey, vk, ctrl, alt, shift)) { RequestSelection(); return true; }
+                if (Any(S.UndoKeys, vk, ctrl, alt, shift) && CanUndo) { Undo(); return true; }
+                if (Any(S.ConvertKeys, vk, ctrl, alt, shift) && ManualConvert()) return true;
+                if (Any(S.SelKeys, vk, ctrl, alt, shift)) { RequestSelection(); return true; }
+                if (buffer.Count > 0 && Any(S.CancelKeys, vk, ctrl, alt, shift))
+                {
+                    // 자동 변환 취소: 지금 치는 단어는 친 그대로 둠. Esc 만 누른 경우는 원래 키도 프로그램에 전달 (창 닫기 등)
+                    SkipWord();
+                    return !(vk == 0x1B && !ctrl && !alt && !shift);
+                }
             }
             justSpaced = false;   // "띄어쓴 직후" 상태는 다른 키를 누르면 끝남
+
+            if ((ctrl || alt) && !win)
+            {
+                string ct = TriggerText(vk, ctrl, alt, shift);   // Ctrl+Enter 처럼 조합으로 지정한 변환 키
+                if (ct != null) return OnTrigger(vk, ct);
+            }
 
             if (ctrl || alt || win || vk == 0x5B || vk == 0x5C)
             {
@@ -2377,8 +2436,26 @@ namespace HanEngAuto
                 return false;
             }
 
-            string trig = TriggerText(vk, shift);
-            if (trig != null)
+            string trig = TriggerText(vk, false, false, shift);
+            if (trig != null) return OnTrigger(vk, trig);
+
+            char tc = TailChar(vk, shift);
+            if (tc != '\0' && S.TailIgnore && buffer.Count > 0)
+            {
+                tail.Append(tc);
+                last = null;
+                UpdatePreview();
+                return false;
+            }
+
+            // 그 밖의 숫자, 기호, 방향키, 한/영 키 등은 단어 경계
+            Reset();
+            return false;
+        }
+
+        /// <summary>자동 변환 키(Space·Enter·문장부호 등)를 눌렀을 때. true 면 이 키를 삼킴(변환하면서 다시 보냄)</summary>
+        bool OnTrigger(int vk, string trig)
+        {
             {
                 bool converted = false;
                 if (S.AutoConvert && buffer.Count > 0 && !dirty) converted = TryConvert(vk, trig);
@@ -2400,34 +2477,26 @@ namespace HanEngAuto
                 SetPreview(null);
                 return converted;
             }
-
-            char tc = TailChar(vk, shift);
-            if (tc != '\0' && S.TailIgnore && buffer.Count > 0)
-            {
-                tail.Append(tc);
-                last = null;
-                UpdatePreview();
-                return false;
-            }
-
-            // 그 밖의 숫자, 기호, 방향키, 한/영 키 등은 단어 경계
-            Reset();
-            return false;
         }
 
-        string TriggerText(int vk, bool shift)
+        /// <summary>
+        /// 이 키가 자동 변환 키(또는 문장부호 변환 키)면 그 키가 입력하는 글자, 아니면 null.
+        /// 글자를 입력하지 않는 키(F2, Ctrl+Enter 등)는 "" → 변환한 뒤 그 키를 그대로 다시 보냄.
+        /// Space·Enter·Tab 은 Shift 를 누른 채여도 같은 키로 침 (대문자를 치다가 띄어쓰는 경우)
+        /// </summary>
+        string TriggerText(int vk, bool ctrl, bool alt, bool shift)
         {
-            if (vk == VK_SPACE) return " ";
-            if (vk == VK_RETURN) return "\r";
-            if (!S.PunctTrigger) return null;
-            if (vk == VK_TAB) return "\t";
-            if (vk == 0xBE && !shift) return ".";
-            if (vk == 0xBC && !shift) return ",";
-            if (vk == 0xBF && shift) return "?";
-            if (vk == 0x31 && shift) return "!";
-            if (vk == 0xBA) return shift ? ":" : ";";
-            if (vk == 0x30 && shift) return ")";                // 닫는 괄호: (dkssud) → (안녕)
-            if (vk == 0xDD) return shift ? "}" : "]";
+            foreach (List<HotKey> keys in new[] { S.TriggerKeys, S.PunctKeys })
+                foreach (HotKey hk in keys)
+                {
+                    bool loose = !hk.Ctrl && !hk.Alt && (hk.Vk == VK_SPACE || hk.Vk == VK_RETURN || hk.Vk == VK_TAB);
+                    if (!Matches(hk, vk, ctrl, alt, loose ? hk.Shift : shift)) continue;
+                    if (ctrl || alt) return "";
+                    if (vk == VK_SPACE) return " ";
+                    if (vk == VK_RETURN) return "\r";
+                    if (vk == VK_TAB) return "\t";
+                    return Native.KeyChar(vk, shift);
+                }
             return null;
         }
 
@@ -2548,10 +2617,12 @@ namespace HanEngAuto
                 }
             }
 
-            bool ls = Native.Down(VK_LSHIFT), rs = Native.Down(VK_RSHIFT);
+            bool combo = trig == "" && triggerVk != 0;       // 글자를 입력하지 않는 변환 키 (F2, Ctrl+Enter 등)
+            bool ls = !combo && Native.Down(VK_LSHIFT), rs = !combo && Native.Down(VK_RSHIFT);
             bool keyTrigger = trig == " " || trig == "\r" || trig == "\t";
 
             var seq = new Input();
+            List<int> held = combo ? ReleaseModifiers(seq) : null;
             if (ls) seq.Up(VK_LSHIFT);                       // Shift 를 누른 채면 잠시 뗌 (Shift+Space 한/영 전환 방지)
             if (rs) seq.Up(VK_RSHIFT);
             seq.Key(VK_SPACE);                                // 조합 중인 글자 확정
@@ -2559,6 +2630,7 @@ namespace HanEngAuto
             seq.Text(after + d.Converted + t);
             if (keyTrigger) seq.Key(triggerVk); else seq.Text(trig);
             if (!d.SameMode) seq.Key(VK_HANGUL);              // 한/영 전환 (한글 상태에서 친 '먀가' → 'ai가' 는 계속 한글이라 안 바꿈)
+            if (combo) { RestoreModifiers(seq, held); seq.Key(triggerVk); }
             if (ls) seq.Down(VK_LSHIFT);
             if (rs) seq.Down(VK_RSHIFT);
             seq.Send();
@@ -2571,7 +2643,7 @@ namespace HanEngAuto
             verifyTarget = d.Kind == ConvertKind.ToHangul ? 1 : 0;
             verifyAt = DateTime.Now.AddMilliseconds(300);
             CachedMode = verifyTarget;
-            last = new ConvRecord { D = d, Tail = t, Trigger = trig, Undoable = trig != "\r" && trig != "\t" };
+            last = new ConvRecord { D = d, Tail = t, Trigger = trig, Undoable = trig != "\r" && trig != "\t" && !combo };
             if (Converted != null) Converted(last);
             return true;
         }
@@ -2818,6 +2890,17 @@ namespace HanEngAuto
 
         public static readonly int ShowMeMessage = RegisterWindowMessage("HanEngAuto_ShowWindow");
         [DllImport("user32.dll")] public static extern bool ChangeWindowMessageFilter(int msg, int flag);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ToUnicode(uint vk, uint scan, byte[] state, StringBuilder buf, int size, uint flags);
+
+        /// <summary>이 키(+Shift)가 지금 자판에서 입력하는 글자. 없으면 ""</summary>
+        public static string KeyChar(int vk, bool shift)
+        {
+            var state = new byte[256];
+            if (shift) state[0x10] = 0x80;
+            var sb = new StringBuilder(4);
+            int n = ToUnicode((uint)vk, 0, state, sb, sb.Capacity, 4 /*키보드 상태를 바꾸지 않음*/);
+            return n == 1 && sb[0] >= ' ' ? sb.ToString(0, 1) : "";
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         public struct KBDLLHOOKSTRUCT { public uint vkCode, scanCode, flags, time; public IntPtr dwExtraInfo; }

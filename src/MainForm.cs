@@ -99,13 +99,13 @@ namespace HanEngAuto
         }
 
         Panel header;
-        Toggle tMaster, tConvert, tPunct, tTail, tNotify, tCaps, tKeep, tStartup, tAdmin, tCloseTray, tLearn, tHideIdle, tHideTyping, tAc, tFs, tRecheck, tPreview, tCapsTimer, tCapsHangul, tWinGames;
+        Toggle tMaster, tConvert, tTail, tNotify, tCaps, tKeep, tStartup, tAdmin, tCloseTray, tLearn, tHideIdle, tHideTyping, tAc, tFs, tRecheck, tPreview, tCapsTimer, tCapsHangul, tWinGames;
         ComboBox cbLevel, cbImeGuard, cbCaretMark;
         Label lblDiag;
         TextBox txtForce;
         ListBox lstForce;
         readonly List<string> forceItems = new List<string>();
-        KeyCapture kcUndo, kcConvert, kcSel;
+        KeyList klUndo, klConvert, klSel, klTrigger, klCancel, klPunct;
         NumericUpDown numLearn, numIdle, numCaps;
         readonly List<Label> navs = new List<Label>();
         readonly List<Panel> pages = new List<Panel>();
@@ -224,7 +224,6 @@ namespace HanEngAuto
             loading = true;
             Settings s = app.S;
             tConvert.Set(s.AutoConvert);
-            tPunct.Set(s.PunctTrigger);
             tTail.Set(s.TailIgnore);
             tNotify.Set(s.Notify);
             tCaps.Set(s.CapsAuto);
@@ -236,9 +235,12 @@ namespace HanEngAuto
             tStartup.Set(TrayApp.IsStartup());
             tAdmin.Set(s.RunAsAdmin);
             tCloseTray.Set(s.CloseToTray);
-            kcUndo.Key = s.UndoHotkey;
-            kcConvert.Key = s.ConvertHotkey;
-            kcSel.Key = s.SelHotkey;
+            klUndo.Keys = s.UndoKeys;
+            klConvert.Keys = s.ConvertKeys;
+            klSel.Keys = s.SelKeys;
+            klTrigger.Keys = s.TriggerKeys;
+            klCancel.Keys = s.CancelKeys;
+            klPunct.Keys = s.PunctKeys;
             cbLevel.SelectedIndex = s.Level;
             cbImeGuard.SelectedIndex = s.ImeGuard;
             cbCaretMark.SelectedIndex = s.CaretMark;
@@ -395,26 +397,21 @@ namespace HanEngAuto
 
         Toggle NewToggle() { return new Toggle { BackColor = CardBg }; }
 
-        /// <summary>단축키 입력 칸 + 지우기(✕) 버튼</summary>
-        Panel KeyBox(KeyCapture kc, Action<HotKey> setter)
-        {
-            var box = new Panel { Size = new Size(kc.Width + 36, kc.Height), BackColor = CardBg };
-            kc.Location = new Point(0, 0);
-            box.Controls.Add(kc);
-            var clear = FlatButton("✕", kc.Width + 4, 0, 32);
-            clear.Height = kc.Height;
-            clear.ForeColor = Text2;
-            new ToolTip().SetToolTip(clear, "단축키 지우기 (사용 안 함)");
-            clear.Click += delegate { kc.Key = HotKey.None; setter(HotKey.None); Save(); };
-            box.Controls.Add(clear);
-            return box;
-        }
-
         /// <returns>쓸 수 없는 키면 안내 문구, 괜찮으면 null</returns>
-/// <param name="which">0: 되돌리기, 1: 지금 바로 변환, 2: 선택한 글 변환</param>
+        /// <param name="which">0: 되돌리기, 1: 지금 바로 변환, 2: 선택한 글 변환, 3: 자동 변환 키, 4: 자동 변환 취소 키, 5: 문장부호 변환 키</param>
         string CheckHotkey(HotKey hk, int which)
         {
             bool plain = !hk.Ctrl && !hk.Alt;
+            bool letterOrDigit = (hk.Vk >= 0x30 && hk.Vk <= 0x39) || (hk.Vk >= 0x41 && hk.Vk <= 0x5A);
+            if (which >= 3)
+            {
+                if (hk.IsModifierOnly || hk.IsHangulKey) return "Shift·Ctrl·Alt 하나만, 또는 한/영 키는 이 기능의 키로 쓸 수 없습니다.";
+                if (plain && hk.Vk == 0x08) return "Backspace 만으로는 쓸 수 없습니다 (글자를 지울 수 없게 됩니다). Ctrl 이나 Alt 와 함께 지정해 주세요.";
+                if (plain && !hk.Shift && letterOrDigit) return "글자·숫자 키는 Ctrl 이나 Alt 와 함께 지정해 주세요.";
+                if (plain && hk.Vk >= 0x41 && hk.Vk <= 0x5A) return "글자 키는 Ctrl 이나 Alt 와 함께 지정해 주세요.";
+                if (which == 4 && plain && HotKey.IsTypingKey(hk.Vk)) return "입력에 쓰는 키는 Ctrl 이나 Alt 와 함께 지정해 주세요 (그 글자를 칠 수 없게 됩니다).";
+                return null;
+            }
             if (plain && HotKey.IsTypingKey(hk.Vk))
                 return "글자·숫자·Space·Enter 처럼 입력에 쓰는 키는 Ctrl 이나 Alt 와 함께 지정해 주세요.";
             if (which != 0 && plain && hk.Vk == 0x08)
@@ -434,24 +431,22 @@ namespace HanEngAuto
             Panel p = NewPage();
             p.AutoScroll = true;   // 줄이 창 높이를 넘어서 이 탭만 스크롤 (창을 키우면 작은 화면에서 넘침)
             const int RH = 66;
-            Panel card = Card(p, 16, RH * 10);
+            Panel card = Card(p, 16, RH * 9);
             card.Width -= 18;   // 세로 스크롤 막대 자리 (가로 스크롤 막대가 생기지 않게)
             tConvert = Row(card, 0, RH, "자동 한/영 변환", "dkssud → 안녕, ㅗ디ㅣㅐ → hello 처럼 모드를 잘못 두고 친 단어를 고칩니다.", NewToggle(), false);
             cbLevel = NewCombo(new[] { "신중", "보통", "적극" });
             Row(card, RH, RH, "판단 민감도", "신중: 확실할 때만 · 보통: 기본 · 적극: 애매해도 바꿈 (잘못 바뀌는 일이 늘 수 있음)", cbLevel, false);
-            tPunct = Row(card, RH * 2, RH, "문장부호·Tab 에서도 변환", "Space / Enter 뿐 아니라 . , ? ! ; : ) ] } 와 Tab 을 칠 때도 고칩니다.", NewToggle(), false);
-            tTail = Row(card, RH * 3, RH, "끝에 붙은 숫자·기호는 빼고 판단", "dkssud123, dkssud~ 처럼 끝의 숫자와 ~ ^ 는 그대로 두고 앞부분만 고칩니다.", NewToggle(), false);
-            tRecheck = Row(card, RH * 4, RH, "앞 단어도 다시 검사", "단어가 바뀌면 바로 앞의 안 바뀐 단어(최대 4개)도 다시 봅니다. (rk dkssud → 가 안녕)", NewToggle(), false);
-            tKeep = Row(card, RH * 5, RH, "입력칸을 옮겨도 한/영 유지", "다른 입력칸을 클릭해도 마지막에 쓰던 한/영 상태로 맞춥니다.", NewToggle(), false);
+            tTail = Row(card, RH * 2, RH, "끝에 붙은 숫자·기호는 빼고 판단", "dkssud123, dkssud~ 처럼 끝의 숫자와 ~ ^ 는 그대로 두고 앞부분만 고칩니다.", NewToggle(), false);
+            tRecheck = Row(card, RH * 3, RH, "앞 단어도 다시 검사", "단어가 바뀌면 바로 앞의 안 바뀐 단어(최대 4개)도 다시 봅니다. (rk dkssud → 가 안녕)", NewToggle(), false);
+            tKeep = Row(card, RH * 4, RH, "입력칸을 옮겨도 한/영 유지", "다른 입력칸을 클릭해도 마지막에 쓰던 한/영 상태로 맞춥니다.", NewToggle(), false);
             cbImeGuard = NewCombo(new[] { "끄기", "알려 주기", "자동으로 되돌리기" });
-            Row(card, RH * 6, RH, "한국어 입력기 지키기", "Windows 가 영어(미국) 자판 등으로 바꿔 버렸을 때 알려 주거나 한국어로 되돌립니다.", cbImeGuard, false);
-            tStartup = Row(card, RH * 7, RH, "Windows 시작 시 실행", "로그인하면 트레이에서 조용히 시작합니다.", NewToggle(), false);
-            tAdmin = Row(card, RH * 8, RH, "관리자 권한으로 실행", "관리자 권한으로 실행된 프로그램 창에서도 동작합니다. 실행할 때마다 Windows 확인 창이 뜹니다.", NewToggle(), false);
-            tCloseTray = Row(card, RH * 9, RH, "창을 닫아도 트레이에서 계속 실행", "끄면 이 설정 창을 닫을 때 프로그램도 완전히 종료됩니다.", NewToggle(), true);
+            Row(card, RH * 5, RH, "한국어 입력기 지키기", "Windows 가 영어(미국) 자판 등으로 바꿔 버렸을 때 알려 주거나 한국어로 되돌립니다.", cbImeGuard, false);
+            tStartup = Row(card, RH * 6, RH, "Windows 시작 시 실행", "로그인하면 트레이에서 조용히 시작합니다.", NewToggle(), false);
+            tAdmin = Row(card, RH * 7, RH, "관리자 권한으로 실행", "관리자 권한으로 실행된 프로그램 창에서도 동작합니다. 실행할 때마다 Windows 확인 창이 뜹니다.", NewToggle(), false);
+            tCloseTray = Row(card, RH * 8, RH, "창을 닫아도 트레이에서 계속 실행", "끄면 이 설정 창을 닫을 때 프로그램도 완전히 종료됩니다.", NewToggle(), true);
 
             tConvert.CheckedChanged += delegate { app.S.AutoConvert = tConvert.Checked; Save(); };
             cbLevel.SelectedIndexChanged += delegate { app.S.Level = cbLevel.SelectedIndex; app.Detector.Level = app.S.Level; Save(); };
-            tPunct.CheckedChanged += delegate { app.S.PunctTrigger = tPunct.Checked; Save(); };
             tTail.CheckedChanged += delegate { app.S.TailIgnore = tTail.Checked; Save(); };
             tRecheck.CheckedChanged += delegate { app.S.Recheck = tRecheck.Checked; Save(); };
             tKeep.CheckedChanged += delegate { app.S.KeepMode = tKeep.Checked; Save(); };
@@ -474,7 +469,7 @@ namespace HanEngAuto
                     MessageBox.Show(this, "다음에 실행할 때부터 일반 권한으로 실행됩니다.", AppInfo.Name);
             };
 
-            Lbl(p, "각 설정이 하는 일은 위쪽 '사용 설명서'에 자세히 나와 있습니다.", fSmall, Text2, 18, 16 + RH * 10 + 12, W - 36, 20);
+            Lbl(p, "각 설정이 하는 일은 위쪽 '사용 설명서'에 자세히 나와 있습니다.", fSmall, Text2, 18, 16 + RH * 9 + 12, W - 36, 20);
             return p;
         }
 
@@ -489,34 +484,91 @@ namespace HanEngAuto
         Panel BuildHotkeyPage()
         {
             Panel p = NewPage();
+            p.AutoScroll = true;   // 키를 많이 넣으면 길어짐
             const int RH = 66;
-            Panel card = Card(p, 16, RH * 5);
-            kcConvert = new KeyCapture { Font = fBase };
-            Row(card, 0, RH, "지금 바로 변환 키", "치던 단어나 방금 띄어쓴 단어를 판단 없이 반대로 바꿉니다.", KeyBox(kcConvert, hk => app.S.ConvertHotkey = hk), false);
-            kcSel = new KeyCapture { Font = fBase };
-            Row(card, RH, RH, "선택한 글 변환 키", "드래그로 선택한 글을 통째로 한↔영 바꿉니다.", KeyBox(kcSel, hk => app.S.SelHotkey = hk), false);
-            kcUndo = new KeyCapture { Font = fBase };
-            Row(card, RH * 2, RH, "되돌리기 키", "변환 직후 누르면 원래 글자와 모드로 돌아갑니다.", KeyBox(kcUndo, hk => app.S.UndoHotkey = hk), false);
-            tLearn = Row(card, RH * 3, RH, "되돌린 단어 자동으로 예외 추가", "되돌린 단어는 이번 실행 동안 안 바꾸고, 아래 횟수만큼 되돌리면 예외로 저장합니다.", NewToggle(), false);
-            numLearn = Row(card, RH * 4, RH, "예외 단어로 저장할 횟수", "같은 단어를 이 횟수만큼 되돌리면 영구 저장합니다. (1~10회)", NewNumber(1, 10), true);
+            Panel card = Card(p, 16, 100);
+            card.Width -= 18;   // 세로 스크롤 막대 자리
+            int listW = card.Width - 32;
+            klTrigger = new KeyList(fBase, CardBg, listW);
+            klPunct = new KeyList(fBase, CardBg, listW);
+            klCancel = new KeyList(fBase, CardBg, listW);
+            klConvert = new KeyList(fBase, CardBg, listW);
+            klSel = new KeyList(fBase, CardBg, listW);
+            klUndo = new KeyList(fBase, CardBg, listW);
+            var rows = new List<Tuple<string, string, KeyList>>
+            {
+                Tuple.Create("자동 변환 키", "이 키를 치면 방금 친 단어를 검사해서 고칩니다. 기본: Space, Enter", klTrigger),
+                Tuple.Create("문장부호·Tab 에서도 변환", "문장부호나 Tab 을 칠 때도 고칩니다. 모두 지우면 이 기능이 꺼집니다. 기본: . , ? ! ; : ) ] } Tab", klPunct),
+                Tuple.Create("자동 변환 취소 키", "단어를 치는 중에 누르면 그 단어는 친 그대로 두고 바꾸지 않습니다. 기본: Esc", klCancel),
+                Tuple.Create("지금 바로 변환 키", "치던 단어나 방금 띄어쓴 단어를 판단 없이 반대로 바꿉니다.", klConvert),
+                Tuple.Create("선택한 글 변환 키", "드래그로 선택한 글을 통째로 한↔영 바꿉니다.", klSel),
+                Tuple.Create("되돌리기 키", "변환 직후 누르면 원래 글자와 모드로 돌아갑니다. 기본: Backspace", klUndo),
+            };
+            var titles = new List<Label>();
+            var descs = new List<Label>();
+            var lines = new List<Panel>();
+            foreach (var r in rows)
+            {
+                titles.Add(Lbl(card, r.Item1, fBold, Text1, 16, 0, listW, 22));
+                descs.Add(Lbl(card, r.Item2, fSmall, Text2, 16, 0, listW, 36));
+                card.Controls.Add(r.Item3);
+                var line = new Panel { Size = new Size(listW, 1), BackColor = LineC, Left = 16 };
+                card.Controls.Add(line);
+                lines.Add(line);
+            }
+            Panel learnCard = Card(p, 0, RH * 2);
+            learnCard.Width -= 18;
+            tLearn = Row(learnCard, 0, RH, "되돌린 단어 자동으로 예외 추가", "되돌린 단어는 이번 실행 동안 안 바꾸고, 아래 횟수만큼 되돌리면 예외로 저장합니다.", NewToggle(), false);
+            numLearn = Row(learnCard, RH, RH, "예외 단어로 저장할 횟수", "같은 단어를 이 횟수만큼 되돌리면 영구 저장합니다. (1~10회)", NewNumber(1, 10), true);
+            Label lblPractice = Lbl(p, "연습장 — 변환과 단축키를 여기서 시험해 보세요", fBold, Text1, 18, 0, card.Width - 4, 22);
+            Label lblPracticeEx = Lbl(p, "예: 영문 상태로 dkssudgktpdy 를 치고 Space · 친 글을 선택하고 '선택한 글 변환' 키", fSmall, Text2, 18, 0, card.Width - 4, 18);
+            var practice = new TextBox
+            {
+                Left = 16, Size = new Size(card.Width, 110), Multiline = true,
+                ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.FixedSingle, Font = fInput, AcceptsReturn = true
+            };
+            p.Controls.Add(practice);
 
-            kcConvert.Validate = hk => CheckHotkey(hk, 1);
-            kcSel.Validate = hk => CheckHotkey(hk, 2);
-            kcUndo.Validate = hk => CheckHotkey(hk, 0);
-            kcConvert.KeyChanged += delegate { app.S.ConvertHotkey = kcConvert.Key; Save(); };
-            kcSel.KeyChanged += delegate { app.S.SelHotkey = kcSel.Key; Save(); };
-            kcUndo.KeyChanged += delegate { app.S.UndoHotkey = kcUndo.Key; Save(); };
+            // 키를 넣고 빼면 목록 높이가 바뀌므로 줄 위치를 다시 계산
+            Action layout = delegate
+            {
+                int scroll = p.AutoScrollPosition.Y;   // 스크롤된 상태에서도 위치가 어긋나지 않게
+                float sc = titles[0].Height / 22f;     // 창을 화면 배율만큼 키운 뒤에 다시 계산할 때도 같은 간격 (만들 때 22px 였던 제목 높이로 배율을 알아냄)
+                Func<int, int> S = v => (int)Math.Round(v * sc);
+                int y = 0;
+                for (int i = 0; i < rows.Count; i++)
+                {
+                    titles[i].Top = y + S(10);
+                    descs[i].Top = y + S(32);
+                    rows[i].Item3.Location = new Point(S(16), y + S(70));
+                    y += S(70) + rows[i].Item3.Height + S(8);
+                    lines[i].Top = y - 1;
+                    lines[i].Visible = i < rows.Count - 1;
+                }
+                card.Height = y;
+                card.Invalidate();
+                learnCard.Top = card.Bottom + S(14);
+                lblPractice.Top = learnCard.Bottom + S(14);
+                lblPracticeEx.Top = lblPractice.Bottom;
+                practice.Top = lblPracticeEx.Bottom + S(4);
+                p.AutoScrollMinSize = new Size(0, practice.Bottom - scroll + S(16));
+            };
+            int which = 3;
+            foreach (KeyList kl in new[] { klTrigger, klPunct, klCancel, klConvert, klSel, klUndo })
+            {
+                int w = kl == klConvert ? 1 : kl == klSel ? 2 : kl == klUndo ? 0 : which++;
+                kl.Validate = hk => CheckHotkey(hk, w);
+                kl.SizeChanged += delegate { layout(); };
+            }
+            klTrigger.Changed += delegate { app.S.TriggerKeys = klTrigger.Keys; Save(); };
+            klPunct.Changed += delegate { app.S.PunctKeys = klPunct.Keys; Save(); };
+            klCancel.Changed += delegate { app.S.CancelKeys = klCancel.Keys; Save(); };
+            klConvert.Changed += delegate { app.S.ConvertKeys = klConvert.Keys; Save(); };
+            klSel.Changed += delegate { app.S.SelKeys = klSel.Keys; Save(); };
+            klUndo.Changed += delegate { app.S.UndoKeys = klUndo.Keys; Save(); };
             tLearn.CheckedChanged += delegate { app.S.LearnUndo = tLearn.Checked; numLearn.Enabled = tLearn.Checked; Save(); };
             numLearn.ValueChanged += delegate { app.S.LearnCount = (int)numLearn.Value; Save(); };
-
-            int y = 16 + RH * 5 + 14;
-            Lbl(p, "연습장 — 변환과 단축키를 여기서 시험해 보세요", fBold, Text1, 18, y, W - 36, 22);
-            Lbl(p, "예: 영문 상태로 dkssudgktpdy 를 치고 Space · 친 글을 선택하고 '선택한 글 변환' 키", fSmall, Text2, 18, y + 22, W - 36, 18);
-            p.Controls.Add(new TextBox
-            {
-                Location = new Point(16, y + 44), Size = new Size(W - 32, H - PageTop - (y + 44) - 16), Multiline = true,
-                ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.FixedSingle, Font = fInput, AcceptsReturn = true
-            });
+            layout();
             return p;
         }
 

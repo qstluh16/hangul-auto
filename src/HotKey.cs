@@ -129,10 +129,10 @@ namespace HanEngAuto
     }
 
     /// <summary>
-    /// 클릭하면 "키를 누르세요" 상태가 되고, 누른 키(조합)를 저장. Esc 는 취소.
+    /// 클릭하면 "키를 누르세요" 상태가 되고, 누른 키(조합)를 저장. 다른 곳을 클릭하면 취소 (Esc 도 키로 지정할 수 있게).
     /// Shift/Ctrl/Alt 하나만 눌렀다 떼면 그 키 하나로 저장 (예: 오른쪽 Ctrl).
     /// </summary>
-    sealed class KeyCapture : Control
+    sealed class KeyCapture : Control, IMessageFilter
     {
         /// <summary>키를 입력받는 동안에는 프로그램의 키보드 처리(단축키/변환)를 잠시 멈춤</summary>
         public static volatile bool Capturing;
@@ -163,6 +163,7 @@ namespace HanEngAuto
         protected override void OnClick(EventArgs e)
         {
             Focus();
+            if (!capturing) Application.AddMessageFilter(this);
             capturing = true;
             Capturing = true;
             pendingMod = 0;
@@ -173,6 +174,7 @@ namespace HanEngAuto
 
         void Stop()
         {
+            if (capturing) Application.RemoveMessageFilter(this);
             capturing = false;
             Capturing = false;
             pendingMod = 0;
@@ -180,7 +182,14 @@ namespace HanEngAuto
         }
 
         protected override void OnLostFocus(EventArgs e) { if (capturing) Stop(); base.OnLostFocus(e); }
-        protected override void Dispose(bool disposing) { if (capturing) Capturing = false; base.Dispose(disposing); }
+        protected override void Dispose(bool disposing) { if (capturing) { Application.RemoveMessageFilter(this); Capturing = false; } base.Dispose(disposing); }
+
+        // 입력받는 중에 이 칸 밖(빈 곳·다른 칸 등)을 누르면 취소. 빈 곳은 포커스를 가져가지 않아서 따로 봐야 함
+        public bool PreFilterMessage(ref Message m)
+        {
+            if (capturing && (m.Msg == 0x201 || m.Msg == 0x204 || m.Msg == 0x207 || m.Msg == 0xA1 || m.Msg == 0xA4) && m.HWnd != Handle) Stop();
+            return false;
+        }
 
         static int SpecificModifier(int vk, long lParam)
         {
@@ -221,7 +230,6 @@ namespace HanEngAuto
             if (vk == 0xE5) { int real = (int)ImmGetVirtualKey(Handle); if (real != 0) vk = real; }
             if (vk == 0x15) { Accept(new HotKey(0x15, false, false, false)); return; }
             bool c = Down(0x11), a = Down(0x12), s = Down(0x10);
-            if (vk == 0x1B && !c && !a && !s) { Stop(); return; }   // Esc: 취소
             Accept(new HotKey(vk, c, a, s));
         }
 
@@ -259,7 +267,7 @@ namespace HanEngAuto
                 using (var b = new SolidBrush(fill)) g.FillPath(b, path);
                 using (var p = new Pen(border, capturing ? 2f : 1f)) g.DrawPath(p, path);
             }
-            string text = capturing ? "키를 누르세요 (Esc 취소)" : key.IsNone ? EmptyText : key.ToString();
+            string text = capturing ? "키를 누르세요 (빈 곳 클릭: 취소)" : key.IsNone ? EmptyText : key.ToString();
             Color fg = capturing ? Art.Blue : key.IsNone ? Color.FromArgb(148, 163, 184) : Color.FromArgb(17, 24, 39);
             TextRenderer.DrawText(g, text, Font, ClientRectangle, fg,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
@@ -267,7 +275,7 @@ namespace HanEngAuto
     }
 
     /// <summary>
-    /// 한 기능의 단축키 목록: 등록된 키마다 [키 ✕] 칸, 맨 끝에 [+ 추가] 칸. 키 칸을 클릭하면 다른 키로 바꾸기, ✕ 는 지우기.
+    /// 한 기능의 단축키 목록: 등록된 키마다 [키 | 삭제] 칸, 맨 끝에 [+ 추가] 칸. 키 칸을 클릭하면 다른 키로 바꾸기, 삭제 버튼은 지우기.
     /// </summary>
     sealed class KeyList : FlowLayoutPanel
     {
@@ -310,17 +318,18 @@ namespace HanEngAuto
                 var kc = new KeyCapture { Font = Font, Key = keys[i], Height = h, Width = Math.Max(h * 2, Measure(keys[i].ToString())) };
                 kc.Validate = hk => Check(hk, idx);
                 kc.KeyChanged += delegate { keys[idx] = kc.Key; Fire(); };
-                var del = new Button { Text = "✕", FlatStyle = FlatStyle.Flat, Width = h, Height = h, Left = kc.Width + 2, BackColor = back, ForeColor = Color.FromArgb(100, 116, 139), Cursor = Cursors.Hand, TabStop = false };
-                del.FlatAppearance.BorderSize = 0;
+                int dw = Measure("삭제") - 8;
+                var del = new Button { Text = "삭제", Font = Font, FlatStyle = FlatStyle.Flat, Width = dw, Height = h, Left = kc.Width + 2, BackColor = Color.FromArgb(254, 242, 242), ForeColor = Color.FromArgb(220, 38, 38), Cursor = Cursors.Hand, TabStop = false };
+                del.FlatAppearance.BorderColor = Color.FromArgb(252, 165, 165);
                 del.Click += delegate { keys.RemoveAt(idx); Fire(); };
                 new ToolTip().SetToolTip(del, "이 단축키 지우기");
-                chip.Size = new Size(kc.Width + 2 + h, h);
+                chip.Size = new Size(kc.Width + 2 + dw, h);
                 chip.Controls.Add(kc);
                 chip.Controls.Add(del);
                 Controls.Add(chip);
             }
             var add = new KeyCapture { Font = Font, EmptyText = "+ 추가", Height = h, Margin = new Padding(0, 0, 0, 6) };
-            add.Width = Math.Max(Measure("키를 누르세요 (Esc 취소)"), h * 3);
+            add.Width = Math.Max(Measure("키를 누르세요 (빈 곳 클릭: 취소)"), h * 3);
             add.Validate = hk => Check(hk, -1);
             add.KeyChanged += delegate { keys.Add(add.Key); Fire(); };
             Controls.Add(add);

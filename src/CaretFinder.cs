@@ -215,13 +215,13 @@ namespace HanEngAuto
                     TextPatternRange[] sel = ((TextPattern)p).GetSelection();
                     if (sel != null && sel.Length > 0)
                     {
-                        System.Windows.Rect[] rects = sel[0].GetBoundingRectangles();
+                        System.Windows.Rect[] rects = Valid(sel[0].GetBoundingRectangles());
                         if (rects.Length == 0)
                         {
                             // 글동 커서는 폭이 0 이라 영역이 안 나옴 → 바로 앞 글동의 오른쪽 끝을 캐럿으로 봄
                             TextPatternRange c = sel[0].Clone();
                             c.MoveEndpointByUnit(TextPatternRangeEndpoint.Start, TextUnit.Character, -1);
-                            rects = c.GetBoundingRectangles();
+                            rects = Valid(c.GetBoundingRectangles());
                         }
                         if (rects.Length > 0)
                         {
@@ -237,6 +237,15 @@ namespace HanEngAuto
                 if (!b.IsEmpty && b.Width > 0 && b.Height > 0 && b.Height < 400)
                     return new Rectangle((int)b.Left + 6, (int)b.Top, 1, (int)b.Height);
                 return null;
+            }
+
+            /// <summary>egui(크래프트 애니띵 등)는 캐럿 영역을 NaN 으로 줄 때가 많음 → 정수로 바꾸면 화면 밖 좌표가 되어 표시가 사라지거나 깜빡였음</summary>
+            static System.Windows.Rect[] Valid(System.Windows.Rect[] rs)
+            {
+                return Array.FindAll(rs ?? new System.Windows.Rect[0], r => !r.IsEmpty
+                    && !double.IsNaN(r.Left) && !double.IsNaN(r.Top) && !double.IsNaN(r.Width) && !double.IsNaN(r.Height)
+                    && !double.IsInfinity(r.Left) && !double.IsInfinity(r.Top) && !double.IsInfinity(r.Width) && !double.IsInfinity(r.Height)
+                    && Math.Abs(r.Left) < 100000 && Math.Abs(r.Top) < 100000);
             }
 
             /// <summary>

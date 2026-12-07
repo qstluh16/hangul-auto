@@ -16,16 +16,16 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("한영 자동 전환")]
 [assembly: AssemblyProduct("한영 자동 전환")]
 [assembly: AssemblyDescription("한/영 모드를 잘못 두고 친 단어를 자동으로 고쳐 주는 입력 보조 프로그램")]
-[assembly: AssemblyVersion("1.2.2.0")]
-[assembly: AssemblyFileVersion("1.2.2.0")]
-[assembly: AssemblyInformationalVersion("1.2.2")]
+[assembly: AssemblyVersion("1.2.3.0")]
+[assembly: AssemblyFileVersion("1.2.3.0")]
+[assembly: AssemblyInformationalVersion("1.2.3")]
 
 namespace HanEngAuto
 {
     static class AppInfo
     {
         public const string Name = "한영 자동 전환";
-        public const string Version = "1.2.2";
+        public const string Version = "1.2.3";
         public const string Title = Name + " v" + Version;
     }
 
@@ -1362,6 +1362,27 @@ namespace HanEngAuto
             Native.ClientToScreen(gti.hwndCaret, ref tl);
             Native.ClientToScreen(gti.hwndCaret, ref br);
             screen = Rectangle.FromLTRB(tl.X, tl.Y, Math.Max(br.X, tl.X + 1), Math.Max(br.Y, tl.Y + 1));
+            if (visibleOnly && !Unclipped(gti.hwndCaret, screen)) return false;
+            return true;
+        }
+
+        /// <summary>
+        /// 캐럿이 입력칸과 그 바깥 창들 안에 실제로 보이는지. 스크롤로 가려진 칸에 포커스가 남아 있으면
+        /// (예: 사운드 밸런서의 숫자 칸) 창 아래쪽 엉뚱한 자리에 한/A 표시가 떴음
+        /// </summary>
+        static bool Unclipped(IntPtr hwnd, Rectangle caret)
+        {
+            var mid = new Point(caret.Left, caret.Top + caret.Height / 2);
+            IntPtr desk = Native.GetDesktopWindow();
+            // 입력칸 자신은 빼고 바깥 창들만 (오른쪽 정렬 숫자 칸은 캐럿이 칸 오른쪽 끝 바로 밖에 있음, 실측 +10px)
+            for (IntPtr h = Native.GetAncestor(hwnd, 1 /*GA_PARENT*/); h != IntPtr.Zero && h != desk; h = Native.GetAncestor(h, 1))
+            {
+                Native.RECT r;
+                if (!Native.GetWindowRect(h, out r)) return true;
+                Rectangle box = Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
+                box.Inflate(4, 4);
+                if (!box.Contains(mid)) return false;
+            }
             return true;
         }
 
@@ -2959,6 +2980,8 @@ namespace HanEngAuto
         [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr h);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hwnd, StringBuilder sb, int max);
         [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out RECT r);
+        [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+        [DllImport("user32.dll")] public static extern IntPtr GetDesktopWindow();
         [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
         [DllImport("user32.dll")] public static extern bool GetMonitorInfo(IntPtr mon, ref MONITORINFO mi);
         [DllImport("user32.dll", EntryPoint = "GetWindowLong")] static extern int GetWindowLong32(IntPtr hwnd, int idx);
